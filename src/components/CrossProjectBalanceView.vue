@@ -904,7 +904,7 @@ export default {
 			// Emit event to parent (App.vue) to handle settlement in the right panel
 			this.$emit('settlement-person-selected', person)
 			// Fallback path for slotted rendering contexts where component emits can be swallowed.
-			emit('cross-project-settlement-person-selected', person)
+			emit('cospend:cross-project-settlement-person-selected', person)
 		},
 
 		/**

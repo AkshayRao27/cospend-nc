@@ -527,11 +527,11 @@ export default {
 		this._onMappingsChanged = () => {
 			this.fetchMappings()
 		}
-		subscribe('auto-category-mappings-changed', this._onMappingsChanged)
+		subscribe('cospend:auto-category-mappings-changed', this._onMappingsChanged)
 	},
 
 	beforeUnmount() {
-		unsubscribe('auto-category-mappings-changed', this._onMappingsChanged)
+		unsubscribe('cospend:auto-category-mappings-changed', this._onMappingsChanged)
 	},
 
 	methods: {
@@ -541,7 +541,7 @@ export default {
 				this.mappings = response.data.ocs.data
 			}).catch((error) => {
 				console.error('Failed to fetch auto-category mappings', error)
-				showError(getErrorMessage(error, t('cospend', 'Failed to fetch mappings')))
+				showError(t('cospend', 'Failed to fetch mappings') + ': ' + getErrorMessage(error))
 			}).then(() => {
 				this.loadingMappings = false
 			})
@@ -577,10 +577,10 @@ export default {
 				this.newMappingTitle = ''
 				this.newMappingCategory = null
 				showSuccess(t('cospend', 'Mapping added'))
-				emit('auto-category-mappings-changed')
+				emit('cospend:auto-category-mappings-changed')
 			}).catch((error) => {
 				console.error('Failed to create mapping', error)
-				showError(getErrorMessage(error, t('cospend', 'Failed to add mapping')))
+				showError(t('cospend', 'Failed to add mapping') + ': ' + getErrorMessage(error))
 			}).then(() => {
 				this.adding = false
 			})
@@ -608,10 +608,10 @@ export default {
 				mapping.category_id = catId
 				this.cancelEdit()
 				showSuccess(t('cospend', 'Mapping updated'))
-				emit('auto-category-mappings-changed')
+				emit('cospend:auto-category-mappings-changed')
 			}).catch((error) => {
 				console.error('Failed to update mapping', error)
-				showError(getErrorMessage(error, t('cospend', 'Failed to update mapping')))
+				showError(t('cospend', 'Failed to update mapping') + ': ' + getErrorMessage(error))
 			}).then(() => {
 				this.saving = false
 			})
@@ -630,10 +630,10 @@ export default {
 			network.deleteAutoCategoryMapping(this.projectId, id).then(() => {
 				this.mappings = this.mappings.filter((m) => m.id !== id)
 				showSuccess(t('cospend', 'Mapping deleted'))
-				emit('auto-category-mappings-changed')
+				emit('cospend:auto-category-mappings-changed')
 			}).catch((error) => {
 				console.error('Failed to delete mapping', error)
-				showError(getErrorMessage(error, t('cospend', 'Failed to delete mapping')))
+				showError(t('cospend', 'Failed to delete mapping') + ': ' + getErrorMessage(error))
 			}).then(() => {
 				this.showDeleteDialog = false
 				this.deleteTargetId = null
@@ -691,11 +691,11 @@ export default {
 				this.projectDialogResult = this.formatCopyResult(result)
 				this.projectDialogErrors = result.errors || []
 				if (this.projectDialogMode === 'import' && result.imported > 0) {
-					emit('auto-category-mappings-changed')
+					emit('cospend:auto-category-mappings-changed')
 				}
 			}).catch((error) => {
 				console.error('Failed to copy/import mappings', error)
-				showError(getErrorMessage(error, t('cospend', 'Failed to copy mappings')))
+				showError(t('cospend', 'Failed to copy mappings') + ': ' + getErrorMessage(error))
 			}).then(() => {
 				this.projectDialogLoading = false
 			})
@@ -709,11 +709,11 @@ export default {
 				const count = response.data.ocs.data
 				showSuccess(t('cospend', '{count} bill(s) categorised', { count }))
 				if (count > 0) {
-					emit('reload-bills')
+					emit('cospend:reload-bills')
 				}
 			}).catch((error) => {
 				console.error('Failed to auto-categorize', error)
-				showError(getErrorMessage(error, t('cospend', 'Failed to auto-categorize')))
+				showError(t('cospend', 'Failed to auto-categorize') + ': ' + getErrorMessage(error))
 			}).then(() => {
 				this.autoCategorizing = false
 			})

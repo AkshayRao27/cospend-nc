@@ -288,6 +288,7 @@ export default {
 			currentSettlementPerson: null,
 			pendingSettlementPersonKey: null,
 			pendingSettlementPushState: false,
+			routedPathname: window.location.pathname,
 			// plugin system: the currently active plugin view (content display)
 			pluginView: null,
 			// plugin system: the currently open plugin dialog (modal display)
@@ -975,6 +976,7 @@ export default {
 				return
 			}
 			window.history.pushState(null, null, url)
+			this.routedPathname = window.location.pathname
 		},
 		getCrossProjectPersonKey(person) {
 			if (person?.personKey) {
@@ -1092,6 +1094,12 @@ export default {
 			if (this.cospend.pageIsPublic) {
 				return
 			}
+			// navigation items link to "#", so every click on one (plugin nav items included)
+			// fires popstate; re-routing then would undo whatever the click just opened
+			if (window.location.pathname === this.routedPathname) {
+				return
+			}
+			this.routedPathname = window.location.pathname
 
 			const route = this.parseCurrentRoute()
 			if (!route) {

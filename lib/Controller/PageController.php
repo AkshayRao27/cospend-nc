@@ -10,7 +10,6 @@ namespace OCA\Cospend\Controller;
 
 use OC\Files\Filesystem;
 use OCA\Cospend\AppInfo\Application;
-use OCA\Cospend\Service\CospendService;
 use OCA\Cospend\Service\LocalProjectService;
 use OCP\App\AppPathNotFoundException;
 use OCP\App\IAppManager;
@@ -25,6 +24,7 @@ use OCP\AppFramework\Http\ContentSecurityPolicy;
 use OCP\AppFramework\Http\DataDisplayResponse;
 use OCP\AppFramework\Http\DataResponse;
 use OCP\AppFramework\Http\NotFoundResponse;
+use OCP\AppFramework\Http\RedirectResponse;
 use OCP\AppFramework\Http\Response;
 use OCP\AppFramework\Http\Template\PublicTemplateResponse;
 use OCP\AppFramework\Http\TemplateResponse;
@@ -37,6 +37,7 @@ use OCP\IAppConfig;
 use OCP\IConfig;
 use OCP\IL10N;
 use OCP\IRequest;
+use OCP\IURLGenerator;
 use OCP\PreConditionNotMetException;
 
 #[OpenAPI(scope: OpenAPI::SCOPE_IGNORE)]
@@ -46,7 +47,6 @@ class PageController extends Controller {
 		string $appName,
 		IRequest $request,
 		private IL10N $trans,
-		private CospendService $cospendService,
 		private LocalProjectService $projectService,
 		private IInitialState $initialStateService,
 		private IAppManager $appManager,
@@ -54,6 +54,7 @@ class PageController extends Controller {
 		private IConfig $config,
 		private IUserConfig $userConfig,
 		private IAppConfig $appConfig,
+		private IURLGenerator $urlGenerator,
 		private ?string $userId,
 	) {
 		parent::__construct($appName, $request);
@@ -68,18 +69,11 @@ class PageController extends Controller {
 	 *
 	 * @param string|null $projectId
 	 * @param int|null $billId
-	 * @param string|null $crossProjectMode
-	 * @param string|null $crossProjectPersonKey
 	 * @return TemplateResponse
 	 */
 	#[NoAdminRequired]
 	#[NoCSRFRequired]
-	public function index(
-		?string $projectId = null,
-		?int $billId = null,
-		?string $crossProjectMode = null,
-		?string $crossProjectPersonKey = null,
-	): TemplateResponse {
+	public function index(?string $projectId = null, ?int $billId = null): TemplateResponse {
 		$state = $this->getOptionsValues();
 		$activityEnabled = $this->appManager->isEnabledForUser('activity');
 		$state['activity_enabled'] = $activityEnabled;
@@ -97,17 +91,6 @@ class PageController extends Controller {
 				$bill = $this->projectService->getBill($state['restoredCurrentProjectId'], $billId);
 				$state['restoredCurrentBillId'] = $billId;
 			} catch (\Exception|\Throwable $e) {
-			}
-		}
-		$state['restoredCrossProjectMode'] = null;
-		$state['restoredCrossProjectPersonKey'] = null;
-		if ($crossProjectMode !== null && $this->userId !== null) {
-			$state['restoredCurrentProjectId'] = null;
-			$state['restoredCurrentBillId'] = null;
-			$state['restoredCrossProjectMode'] = 'balances';
-			if ($crossProjectMode === 'settlement' && $crossProjectPersonKey !== null && $this->hasCrossProjectPersonKey($crossProjectPersonKey)) {
-				$state['restoredCrossProjectMode'] = 'settlement';
-				$state['restoredCrossProjectPersonKey'] = $crossProjectPersonKey;
 			}
 		}
 		$state['hideOwnBalance'] = ($state['hideOwnBalance'] ?? '0') !== '0';
@@ -216,37 +199,15 @@ class PageController extends Controller {
 	}
 
 	/**
-	 * Main page
+	 * Cross-project balances moved to the cospend_crossproject plugin app, which has no URL of
+	 * its own; bookmarks of the old /cross-project pages land on the app instead of a 404.
 	 *
-	 * @return TemplateResponse
+	 * @return RedirectResponse
 	 */
 	#[NoAdminRequired]
 	#[NoCSRFRequired]
-	public function indexCrossProject(): TemplateResponse {
-		return $this->index(null, null, 'balances');
-	}
-
-	/**
-	 * Main page
-	 *
-	 * @param string $personKey
-	 * @return TemplateResponse
-	 */
-	#[NoAdminRequired]
-	#[NoCSRFRequired]
-	public function indexCrossProjectSettlement(string $personKey): TemplateResponse {
-		return $this->index(null, null, 'settlement', $personKey);
-	}
-
-	private function hasCrossProjectPersonKey(string $personKey): bool {
-		$balances = $this->cospendService->getCrossProjectBalances($this->userId);
-		foreach ($balances['personBalances'] as $personBalance) {
-			if (($personBalance['personKey'] ?? null) === $personKey) {
-				return true;
-			}
-		}
-
-		return false;
+	public function redirectCrossProject(): RedirectResponse {
+		return new RedirectResponse($this->urlGenerator->linkToRoute('cospend.page.index'));
 	}
 
 	/**

@@ -19,13 +19,7 @@
 			:show-details="shouldShowDetails"
 			@update:showDetails="showList">
 			<template #list>
-				<CrossProjectBalanceView
-					v-if="mode === 'cross-project-balances'"
-					ref="crossProjectBalanceView"
-					@close="onCloseCrossProjectBalances"
-					@balances-loaded="onBalancesLoaded"
-					@settlement-person-selected="onSettlementPersonSelected" />
-				<div v-else-if="mode === 'plugin' && pluginListView" class="plugin-list-pane">
+				<div v-if="mode === 'plugin' && pluginListView" class="plugin-list-pane">
 					<PluginHost
 						:tag="pluginListView"
 						:plugin-id="pluginView.pluginId"
@@ -33,7 +27,7 @@
 						:plugin-context="pluginContext" />
 				</div>
 				<BillList
-					v-else-if="showBillList"
+					v-if="showBillList"
 					ref="billList"
 					:loading="billsLoading"
 					:project-id="currentProjectId"
@@ -80,20 +74,6 @@
 					v-else-if="mode === 'settle'"
 					:project-id="currentProjectId"
 					@auto-settled="onAutoSettled" />
-				<CrossProjectSettlement
-					v-if="mode === 'cross-project-balances' && currentSettlementPerson"
-					:current-settlement-person="currentSettlementPerson"
-					@cancel-settlement="onCancelSettlement"
-					@settlement-created="onSettlementCreated" />
-				<NcEmptyContent v-else-if="mode === 'cross-project-balances'"
-					class="central-empty-content"
-					:name="t('cospend', 'Select a person to settle')"
-					:title="t('cospend', 'Select a person to settle')"
-					:description="t('cospend', 'Use the Settle button in the balances list to start a cross-project settlement.')">
-					<template #icon>
-						<ReimburseIcon />
-					</template>
-				</NcEmptyContent>
 				<NcEmptyContent v-show="showProjectEmptyContent"
 					class="central-empty-content"
 					:name="t('cospend', 'What do you want to do?')"
@@ -235,8 +215,6 @@ export default {
 	components: {
 		CospendNavigation: defineAsyncComponent(() => import('./components/CospendNavigation.vue')),
 		CospendSettingsDialog: defineAsyncComponent(() => import('./components/CospendSettingsDialog.vue')),
-		CrossProjectBalanceView: defineAsyncComponent(() => import('./components/CrossProjectBalanceView.vue')),
-		CrossProjectSettlement: defineAsyncComponent(() => import('./components/CrossProjectSettlement.vue')),
 		BillList: defineAsyncComponent(() => import('./BillList.vue')),
 		BillForm: defineAsyncComponent(() => import('./BillForm.vue')),
 		StatisticsContentDetails: defineAsyncComponent(() => import('./components/statistics/StatisticsContentDetails.vue')),
@@ -285,9 +263,6 @@ export default {
 			billToMove: null,
 			pendingInvitations: [],
 			unreachableFederatedProject: [],
-			currentSettlementPerson: null,
-			pendingSettlementPersonKey: null,
-			pendingSettlementPushState: false,
 			routedPathname: window.location.pathname,
 			// plugin system: the currently active plugin view (content display)
 			pluginView: null,
@@ -299,11 +274,6 @@ export default {
 	},
 	computed: {
 		shouldShowDetails() {
-			// on mobile NcAppContent shows either the list or the details, so the balances list
-			// is only reachable while no settlement is open
-			if (this.mode === 'cross-project-balances') {
-				return this.currentSettlementPerson !== null
-			}
 			if (this.mode === 'plugin') {
 				if (this.pluginListView && this.pluginListVisible) {
 					return false
@@ -506,9 +476,6 @@ export default {
 		subscribe('cospend:save-member', this.onSaveMember)
 		subscribe('cospend:save-bill', this.onSaveBill)
 		subscribe('cospend:delete-member', this.onDeleteMember)
-		// fork: cross-project balances and settlement
-		subscribe('cospend:show-cross-project-balances', this.onShowCrossProjectBalances)
-		subscribe('cospend:cross-project-settlement-person-selected', this.onSettlementPersonSelected)
 	},
 	beforeUnmount() {
 		window.removeEventListener('popstate', this.onPopState)
@@ -566,9 +533,6 @@ export default {
 		unsubscribe('cospend:save-member', this.onSaveMember)
 		unsubscribe('cospend:save-bill', this.onSaveBill)
 		unsubscribe('cospend:delete-member', this.onDeleteMember)
-		// fork: cross-project balances and settlement
-		unsubscribe('cospend:show-cross-project-balances', this.onShowCrossProjectBalances)
-		unsubscribe('cospend:cross-project-settlement-person-selected', this.onSettlementPersonSelected)
 	},
 	methods: {
 		// ===== plugin system =====
@@ -953,9 +917,6 @@ export default {
 			this.onMemberEdited({ projectId, memberId }, onDone, t('cospend', 'Member deactivated'))
 		},
 		// ===== end plugin system =====
-		getAppRootUrl() {
-			return generateUrl('/apps/cospend/')
-		},
 		getProjectUrl(projectId) {
 			return generateUrl('/apps/cospend/p/{projectId}', { projectId })
 		},
@@ -965,31 +926,12 @@ export default {
 				billId,
 			})
 		},
-		getCrossProjectBalancesUrl() {
-			return generateUrl('/apps/cospend/cross-project')
-		},
-		getCrossProjectSettlementUrl(personKey) {
-			return generateUrl('/apps/cospend/cross-project/settle') + '/' + personKey
-		},
 		pushUrl(url) {
 			if (this.cospend.pageIsPublic || window.location.pathname === url) {
 				return
 			}
 			window.history.pushState(null, null, url)
 			this.routedPathname = window.location.pathname
-		},
-		getCrossProjectPersonKey(person) {
-			if (person?.personKey) {
-				return person.personKey
-			}
-			if (person?.member?.userid) {
-				return `user=${person.member.userid}`
-			}
-			return `name=${(person?.member?.name || '').trim().toLowerCase().replace(/\s+/g, '-')}`
-		},
-		findCrossProjectPersonByKey(personKey) {
-			const personBalances = this.$refs.crossProjectBalanceView?.balanceData?.personBalances || []
-			return personBalances.find((person) => this.getCrossProjectPersonKey(person) === personKey) || null
 		},
 		parseCurrentRoute(pathname = window.location.pathname) {
 			const cospendMatch = pathname.match(/\/apps\/cospend(?<suffix>\/.*)?$/)
@@ -1000,17 +942,6 @@ export default {
 			const suffix = cospendMatch.groups?.suffix || '/'
 			if (suffix === '/' || suffix === '') {
 				return { type: 'root' }
-			}
-
-			const crossProjectMatch = suffix.match(/^\/cross-project(?:\/settle\/(.+))?$/)
-			if (crossProjectMatch) {
-				if (crossProjectMatch[1]) {
-					return {
-						type: 'cross-project-settlement',
-						personKey: decodeURIComponent(crossProjectMatch[1]),
-					}
-				}
-				return { type: 'cross-project-balances' }
 			}
 
 			const projectMatch = suffix.match(/^\/p\/([^/]+)(?:\/b\/(\d+))?$/)
@@ -1024,73 +955,7 @@ export default {
 
 			return { type: 'root' }
 		},
-		async openCrossProjectBalances(pushState = false, settlementPersonKey = null) {
-			this.currentBill = null
-			this.currentSettlementPerson = null
-			this.selectedMemberId = null
-			this.cospend.currentProjectId = null
-			this.pendingSettlementPersonKey = settlementPersonKey
-			this.pendingSettlementPushState = pushState
-			this.mode = 'cross-project-balances'
-			// Push balances URL immediately when navigating (no settlement to restore)
-			if (pushState && !settlementPersonKey) {
-				this.pushUrl(this.getCrossProjectBalancesUrl())
-				this.pendingSettlementPushState = false
-			}
-			await this.$nextTick()
-			if (this.$refs.crossProjectBalanceView) {
-				// Component already mounted (mode unchanged); reload balances to trigger onBalancesLoaded
-				await this.$refs.crossProjectBalanceView.loadBalances()
-			}
-			// If component just mounted, its mounted() hook calls loadBalances() which emits balances-loaded
-		},
-		onBalancesLoaded() {
-			if (this.pendingSettlementPersonKey) {
-				const personKey = this.pendingSettlementPersonKey
-				const pushState = this.pendingSettlementPushState
-				this.pendingSettlementPersonKey = null
-				this.pendingSettlementPushState = false
-				const person = this.findCrossProjectPersonByKey(personKey)
-				if (person) {
-					this.onSettlementPersonSelected(person, pushState)
-				}
-			}
-		},
-		async onShowCrossProjectBalances() {
-			await this.openCrossProjectBalances(true)
-		},
-		onCloseCrossProjectBalances(pushState = true) {
-			this.currentSettlementPerson = null
-			this.mode = 'normal'
-			if (pushState) {
-				this.pushUrl(this.getAppRootUrl())
-			}
-		},
-		onSettlementPersonSelected(payload, pushState = true) {
-			this.currentSettlementPerson = payload
-			if (pushState) {
-				this.pushUrl(this.getCrossProjectSettlementUrl(this.getCrossProjectPersonKey(payload)))
-			}
-		},
-		onCancelSettlement(pushState = true) {
-			this.currentSettlementPerson = null
-			if (pushState) {
-				this.pushUrl(this.getCrossProjectBalancesUrl())
-			}
-		},
-		onSettlementCreated(affectedProjectIds = []) {
-			this.currentSettlementPerson = null
-			this.$refs.crossProjectBalanceView?.loadBalances()
-			const projectIdsToRefresh = Array.isArray(affectedProjectIds) && affectedProjectIds.length > 0
-				? affectedProjectIds
-				: Object.keys(this.projects)
-			projectIdsToRefresh
-				.filter((projectId) => this.projects[projectId] && this.members[projectId])
-				.forEach((projectId) => {
-					this.updateProjectInfo(projectId)
-				})
-		},
-		async onPopState() {
+		onPopState() {
 			if (this.cospend.pageIsPublic) {
 				return
 			}
@@ -1107,12 +972,6 @@ export default {
 			}
 
 			switch (route.type) {
-				case 'cross-project-balances':
-					await this.openCrossProjectBalances(false)
-					break
-				case 'cross-project-settlement':
-					await this.openCrossProjectBalances(false, route.personKey)
-					break
 				case 'project':
 					if (route.projectId in this.projects) {
 						this.selectProject(route.projectId, false, false)
@@ -1126,28 +985,10 @@ export default {
 					break
 				case 'root':
 				default:
-					this.currentSettlementPerson = null
 					this.currentBill = null
 					this.mode = 'normal'
 					this.cospend.currentProjectId = null
 			}
-		},
-		async restoreInitialRouteState() {
-			if (this.cospend.pageIsPublic) {
-				return false
-			}
-
-			if (this.cospend.restoredCrossProjectMode === 'settlement' && this.cospend.restoredCrossProjectPersonKey) {
-				await this.openCrossProjectBalances(false, this.cospend.restoredCrossProjectPersonKey)
-				return true
-			}
-
-			if (this.cospend.restoredCrossProjectMode === 'balances') {
-				await this.openCrossProjectBalances(false)
-				return true
-			}
-
-			return false
 		},
 		removeUnreachableProject(invitationId) {
 			const index = this.unreachableFederatedProject.findIndex(i => i.id === invitationId)
@@ -1533,7 +1374,6 @@ export default {
 		selectProject(projectId, save = true, pushState = false, restoreSelectedBill = false, getBills = true) {
 			this.mode = 'normal'
 			this.currentBill = null
-			this.currentSettlementPerson = null
 			this.selectedMemberId = null
 			this.selectedCategoryFilter = null
 			this.selectedPaymentModeFilter = null
@@ -1553,7 +1393,6 @@ export default {
 		deselectProject() {
 			this.mode = 'normal'
 			this.currentBill = null
-			this.currentSettlementPerson = null
 			this.cospend.currentProjectId = null
 		},
 		onAutoSettled(projectId) {
@@ -1703,14 +1542,10 @@ export default {
 		},
 		getProjects() {
 			this.projectsLoading = true
-			network.getLocalProjects().then(async (response) => {
+			network.getLocalProjects().then((response) => {
 				const responseData = response.data.ocs.data
 				if (!this.cospend.pageIsPublic) {
 					responseData.forEach(project => { this.addProject(project) })
-					if (await this.restoreInitialRouteState()) {
-						this.projectsLoading = false
-						return
-					}
 					if (this.cospend.restoredCurrentProjectId !== null && this.cospend.restoredCurrentProjectId in this.projects) {
 						this.selectProject(this.cospend.restoredCurrentProjectId, false, false, true)
 					}
@@ -1737,9 +1572,6 @@ export default {
 						console.debug('---------- FEDERATED PROJECT', response.data.ocs.data)
 						const project = response.data.ocs.data
 						this.addProject(project)
-						if (this.cospend.restoredCrossProjectMode !== null) {
-							return
-						}
 						if (this.cospend.restoredCurrentProjectId !== null && this.cospend.restoredCurrentProjectId === project.id) {
 							this.selectProject(this.cospend.restoredCurrentProjectId, false, false, true)
 						}
@@ -2142,22 +1974,7 @@ export default {
 				}
 			}
 		},
-		showList(showDetails) {
-			// In cross-project mode, details visibility is controlled by
-			// currentSettlementPerson. The mobile back button is the only thing
-			// that emits false, and it means "back to the balances list".
-			if (this.mode === 'cross-project-balances') {
-				if (showDetails === false && this.currentSettlementPerson !== null) {
-					this.onCancelSettlement()
-				}
-				return
-			}
-
-			// NcAppContent can emit both opening and closing transitions.
-			if (showDetails === true) {
-				return
-			}
-
+		showList() {
 			this.currentBill = null
 			if (this.mode === 'plugin' && this.pluginListView) {
 				this.pluginListVisible = true

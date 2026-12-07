@@ -92,6 +92,18 @@
 								:raw="true" />
 						</template>
 					</NcAppNavigationItem>
+					<NcAppNavigationItem v-for="item in pluginNavItems"
+						:key="item.plugin.id + '-' + item.ep.id"
+						:name="item.ep.name"
+						@click="onPluginNavItemClick(item)">
+						<template #icon>
+							<PluginIcon :src="item.ep.icon" />
+						</template>
+						<template v-if="item.counter !== undefined && item.counter !== null" #counter>
+							<NcCounterBubble :count="item.counter"
+								:raw="typeof item.counter === 'string'" />
+						</template>
+					</NcAppNavigationItem>
 					<NcAppNavigationItem v-if="!pageIsPublic && pendingInvitations.length > 0"
 						:name="t('cospend', 'Pending share invitations')"
 						@click="showPendingInvitations = true">
@@ -118,18 +130,6 @@
 						@click="showSettings">
 						<template #icon>
 							<CogIcon />
-						</template>
-					</NcAppNavigationItem>
-					<NcAppNavigationItem v-for="item in pluginNavItems"
-						:key="item.plugin.id + '-' + item.ep.id"
-						:name="item.ep.name"
-						@click="onPluginNavItemClick(item)">
-						<template #icon>
-							<PluginIcon :src="item.ep.icon" />
-						</template>
-						<template v-if="item.counter !== undefined && item.counter !== null" #counter>
-							<NcCounterBubble :count="item.counter"
-								:raw="typeof item.counter === 'string'" />
 						</template>
 					</NcAppNavigationItem>
 				</div>

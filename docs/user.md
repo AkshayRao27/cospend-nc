@@ -1,8 +1,8 @@
 * [Introduction](#s1)
-  * [Project](#s1-1)
-  * [Balance](#s1-2)
-  * [Member](#s1-3)
-  * [Bill](#s1-4)
+  * [What is a project :paperclip: ?](#s1-1)
+  * [What are balances :balance_scale: ?](#s1-2)
+  * [What is a member :ok_woman: ?](#s1-3)
+  * [What is a bill :dollar: ?](#s1-4)
 * [Create a project](#s2)
   * [Shared access](#s2-1)
     * [Share link permissions](#s2-1-1)
@@ -10,40 +10,65 @@
 * [Create a bill](#s4)
 * [Project statistics](#s5)
 * [Settle the project](#s6)
-* [Cumulative balances](#s7)
-  * [Enable and customize cumulative view](#s7-1)
-  * [Balances by person](#s7-2)
-* [Cross-project settlement](#s8)
-  * [Create a full settlement](#s8-1)
-  * [Create a partial settlement](#s8-2)
-  * [Per-project optional fields](#s8-3)
-* [Deep links and shareable URLs](#s9)
+* [Use a member as a shared bank account or cash pot :bank: ?](#s7)
 
 # <a id='s1' />Introduction
 
-Most fields are required. Validation messages in the UI explain missing or invalid values.
+Things you should know:
 
-## <a id='s1-1' />Project
+* "Sometimes small tools save big time" (:blond_haired_person: MacGyver)
+* Most (all?) fields are mandatory in Cospend. The cold interface messages will tell you that.
 
-A project groups members and bills. It tracks who paid, who owes, and each member's running balance.
+## <a id='s1-1' />What is a project :paperclip: ?
 
-## <a id='s1-2' />Balance
+A project contains members and bills. A project is a way to manage what is spent in a group of persons.
+It's a way to know who paid what for whom and when and who owes how much to the group.
+Debts are not personal, a member who has a debt in the group (negative balance) can pay anyone in the group
+to bring his/her balance back to zero and leave the group. This will have an effect on other's balances.
 
-A positive balance means the member paid more than their share.
-A negative balance means the member owes money to the group.
-Settlement operations move balances toward zero.
+## <a id='s1-2' />What are balances :balance_scale: ?
 
-## <a id='s1-3' />Member
+The balance value represents the situation of a member in a project.
+A positive balance indicates that the member payed more for the group than the grouped payed for them.
+By keeping an eye on the balance, one can stop taking care of exactly how much they owe to each project member.
 
-A member has a name, weight, and activation status.
-A disabled member cannot be added to new bills, but remains visible until balance reaches zero.
+If member A has a negative balance, -10 for example, it just means A owes 10$ to the group.
+Any payment of 10$ to the group (or a sub part of the group) will bring the balance back to zero.
+It does not matter who it was payed for.
 
-Members can represent individuals or grouped entities.
-Weight controls how bill shares are split.
+All those actions have the same effect on the member A's balance => Make it raise of 10:
 
-## <a id='s1-4' />Bill
+0. Member A pays 20$ for a cake that is eaten by A and B (one bill payed by A with A and B as owers)
+1. Member A pays 10$ to member B (one bill payed by A with B as ower)
+2. Member A pays 5$ to member B and 5$ to member C (one bill payed by A with B as ower, another bill payed by A with C as ower)
+3. Member A pays a 15$ cake eaten by A, B and C (on bill payed by A with A, B and C as owers)
 
-A bill records an expense paid by one member and owed by one or more members.
+The only difference is the effect on other members balances:
+
+0. -10 in B's balance
+1. -10 in B's balance
+2. -5 in B's balance and -5 in C's balance
+3. -5 in each ower's balance
+
+## <a id='s1-3' />What is a member :ok_woman: ?
+
+A member has a name, a weight and can be activated or not. When a member is disabled, it cannot be part of a new bill (as a payer or an ower). A disabled member will appear in member list until their balance reaches 0.
+
+A member can be one real person. This is the most common case. Just add one member for each person in the group you want to manage.
+
+A member can also be a sub-group of persons. For example, if Alice and Bob are a couple and want to be considered as one member in MoneyBuster, it is possible. Just create a member named "Alice & Bob" with a weight of 2. This way, when they are concerned by a bill payed by someone else, the member "Alice & Bob" will owe 2 shares of this bill, not one.
+
+For example if Roger, with a weight of 1, pays a 30 euros bill which concerns Robert and "Alice & Bob", the balance of Roger is going up of 30. The bill concerns Roger (weight = 1) and "Alice & Bob" (weight = 2). The sum of the members weight is 3, this means we have to split the bill in 3 shares. Roger will owe 1 share (10 euros) and "Alice & Bob" will owe 2 shares (20 euros).
+
+A member can also have a weight of 0. It then consumes no share of the bills it is concerned by: it never owes anything, but it is still credited the whole amount when it is the payer. This is handy to represent a money holder which is not a real group member, for example a shared bank account which pays the group's bills but should never be refunded, or a member who collects money from outside the group (gifts, street shows, etc.). To credit such a member, set it as the bill payer and include it among the owers. See [Use a member as a shared bank account or cash pot](#s7) for a detailed example.
+
+If all the owers of a bill have a weight of 0, the bill is split evenly between them, as if they all had a weight of 1.
+
+It seems simple enough to do it intuitively with a small example but it gets really complicated for a bigger one. Let the tool do the job. :eyeglasses:
+
+## <a id='s1-4' />What is a bill :dollar: ?
+
+A bill is a spending from one member which concerns one or more members in the project. A bill is defined by a name, an amount, a payer, a date and a list of owers.
 
 # <a id='s2' />Create a project
 
@@ -70,12 +95,20 @@ There are 4 permission levels for shared links:
 
 # <a id='s3' />Create a member
 
-Open the project menu, select **Add member**, and provide a name.
-New members default to weight `1` and active status.
+This is pretty simple. Press "+" in the project drop-down menu and then press "add a member".
+
+Just provide a user name and that's it. Member is added with a weight of 1 and is activated by default.
 
 # <a id='s4' />Create a bill
 
-Click **New bill**, fill required fields, and save.
+Pretty simple too. Press the "new bill" button. Fill all fields and press the "Save bill" button.
+
+# <a id='s4-1' />Filter the bill list
+
+The bill list can be filtered with the search field and the "Filters" button on top of the list.
+You can filter by category, by payment mode and by member.
+The member filter shows the bills the selected member paid or is among the owers of.
+Filters also apply to the trash bin view.
 
 # <a id='s5' />Project statistics
 
@@ -85,78 +118,60 @@ The filters on top of the statistics page apply to all the statistics charts and
 
 This feature gives you an optimal project settlement/reimbursement plan to put everyone's balance back to 0.
 
-# <a id='s7' />Cumulative balances
+# <a id='s7' />Use a member as a shared bank account or cash pot :bank: ?
 
-Cumulative balances provide a cross-project overview of what you owe and what is owed to you.
+Some groups don't pay bills from personal pockets. The money sits in a shared place: a joint bank account, a cash box, an envelope. Bills are paid from there, and members top it up from time to time.
 
-## <a id='s7-1' />Enable and customize cumulative view
+You can represent this shared place with a member having a weight of 0 and keep tracking who owes what to the group.
 
-1. Open Cospend settings.
-2. Go to the **Cumulative balances** section.
-3. Enable **Show cumulative balances**.
-4. Optionally customize:
-  - Initial section order
-  - Project detail visibility
-  - Sorting for people and summary sections
+## The pot member's balance
 
-## <a id='s7-2' />Balances by person
+Create a member named "Bank" (or "Cash pot") with a weight of 0.
 
-The cumulative screen groups balances by person and currency across all active (non-archived) projects.
+Its balance has a special meaning: **the bank member's balance is the opposite of what is actually in the pot.**
 
-- **You owe X** means you need to pay that person.
-- **Owes you X** means that person owes you.
+* bank balance = -100 => the pot contains 100
+* bank balance = 0 => the pot is empty
 
-For each person, you can expand project-level details and start settlement directly from the same view.
+This is because a balance is what a member owes to the group, and the pot always holds the group's money.
 
-# <a id='s8' />Cross-project settlement
+## Putting money in the pot
 
-Cross-project settlement creates reimbursement bills across multiple projects in one operation.
+When a member puts money in the pot (deposit, refill), create a bill with this member as payer and the bank as the only ower:
 
-## <a id='s8-1' />Create a full settlement
+* bill "Alice's deposit": payer = Alice, amount = 100, ower = Bank
 
-1. Open the cumulative balances view.
-2. Click **Settle** on the target person.
-3. Choose the settlement currency.
-4. Select **Full settlement**.
-5. Review the project breakdown and confirm.
+Alice's balance goes up (she paid in) and the bank's balance goes down: the pot now holds her money.
 
-The app creates reimbursement bills in each impacted project.
+## Paying a bill from the pot
 
-## <a id='s8-2' />Create a partial settlement
+When the pot pays for the group, create a normal bill with the bank as payer and the real members as owers. Ticking the bank in the owers is harmless, it will owe nothing (weight 0):
 
-1. Start settlement from the target person.
-2. Select **Partial settlement**.
-3. Enter total partial amount.
-4. Click **Set custom amounts**.
-5. Adjust per-project amounts as needed.
-6. Confirm settlement.
+* bill "Rent": payer = Bank, amount = 100, owers = Alice, Bob
 
-The interface displays remaining debt in real time as you edit project amounts.
+Each ower owes their share of the rent to the pot, and the bank's balance goes back up: the pot shrank by 100.
 
-## <a id='s8-3' />Per-project optional fields
+## A full example
 
-Each project amount can include optional metadata:
+| bill | payer | amount | owers | Bank balance | Alice | Bob | actually in the pot |
+|---|---|---|---|---|---|---|---|
+| (start) | | | | 0 | 0 | 0 | 0 |
+| Alice's deposit | Alice | 100 | Bank | -100 | +100 | 0 | 100 |
+| Bob's deposit | Bob | 100 | Bank | -200 | +100 | +100 | 200 |
+| Rent | Bank | 100 | Alice, Bob | -100 | +50 | +50 | 100 |
 
-- Date/time
-- Payment mode
-- Comment (max 300 characters)
+How to read it: the pot contains 100, which is the opposite of the bank's -100 balance. Alice put 100 in and consumed 50 of rent, so she still has 50 of credit in the pot. Bob is in the same situation. A negative balance for a real member would mean they consumed more than they put in and must top the pot up.
 
-These values are stored on the generated reimbursement bill for that specific project.
+Settlement suggestions involving the bank member are not reimbursements between people: "Bank pays Alice 50" simply means Alice can withdraw 50 from the pot, and "Alice pays Bank 50" means Alice should put 50 in.
 
-# <a id='s9' />Deep links and shareable URLs
+## What not to do
 
-Cospend uses path-based URLs for all major views. You can bookmark, reload, or share any of the following links and the correct view will restore automatically.
+Do not create a bill "paid by the bank, for everybody" to say that the pot contains 200. This makes the bank a creditor: the members would owe 200 they already put in, and the bank's balance would no longer reflect the pot contents.
 
-| URL | View |
-|-----|------|
-| `/apps/cospend/` | Home (no project selected) |
-| `/apps/cospend/p/{projectId}` | Project view |
-| `/apps/cospend/p/{projectId}/b/{billId}` | Specific bill |
-| `/apps/cospend/cross-project` | Cumulative balances |
-| `/apps/cospend/cross-project/settle/{personKey}` | Settlement with a specific person |
+Only use bills paid by the bank for money that actually leaves the pot to pay for the group.
 
-`{personKey}` identifies a person across projects:
-- Nextcloud user: `user=userid` (e.g. `user=alice`)
-- Anonymous member: `name=first-last` (e.g. `name=alice-bregenz`)
+## Money coming from outside
 
-Names are lowercased and spaces replaced with hyphens.
+Sometimes money appears in the pot without a member putting it in: a gift, show income, collective subsidies. Such a windfall belongs to the group, so record it as if each member had deposited their share: one bill per member, payer = the member, ower = the bank, amount = their share. The bank's balance keeps matching the pot contents, and each member temporarily carries their share as credit, which the bills paid by the pot will consume.
+
+If you prefer not to split the windfall between members, simply don't record it and only record the bills it pays for, refilling the pot with regular deposits afterwards. The bank's balance then only tracks the recorded flows.

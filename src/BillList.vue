@@ -109,13 +109,22 @@
 						<CategoryMultiSelect
 							:value="selectedCategoryFilter"
 							:categories="sortedFilterCategories"
+							:input-label="t('cospend', 'Category')"
 							:placeholder="t('cospend', 'Select a category')"
 							@input="onFilterCategoryChange" />
 						<PaymentModeMultiSelect
 							:value="selectedPaymentModeFilter"
 							:payment-modes="sortedFilterPms"
+							:input-label="t('cospend', 'Payment mode')"
 							:placeholder="t('cospend', 'Select a payment mode')"
 							@input="onFilterPaymentModeChange" />
+						<MemberMultiSelect
+							:value="selectedMemberFilter"
+							:project-id="projectId"
+							:members="sortedFilterMembers"
+							:input-label="t('cospend', 'Member (who paid or for whom the bill was payed)')"
+							:placeholder="t('cospend', 'Select a member')"
+							@input="onFilterMemberChange" />
 					</div>
 				</div>
 			</Transition>
@@ -322,6 +331,7 @@ import NcTextField from '@nextcloud/vue/components/NcTextField'
 
 import PaymentModeMultiSelect from './components/PaymentModeMultiSelect.vue'
 import CategoryMultiSelect from './components/CategoryMultiSelect.vue'
+import MemberMultiSelect from './components/MemberMultiSelect.vue'
 import BillListItem from './components/BillListItem.vue'
 import PluginIcon from './plugin/PluginIcon.vue'
 
@@ -342,6 +352,7 @@ export default {
 		BillListItem,
 		CospendIcon,
 		PluginIcon,
+		MemberMultiSelect,
 		NcAppContentList,
 		NcActions,
 		NcActionButton,
@@ -405,11 +416,15 @@ export default {
 			type: Number,
 			default: null,
 		},
+		selectedMemberIdFilter: {
+			type: Number,
+			default: null,
+		},
 	},
 
 	emits: [
 		'duplicate-bill', 'load-more-bills', 'new-bill-clicked', 'move-bill-clicked',
-		'reset-filters', 'set-category-filter', 'set-paymentmode-filter', 'reset-selection',
+		'reset-filters', 'set-category-filter', 'set-paymentmode-filter', 'set-member-filter', 'reset-selection',
 		'items-deleted', 'multi-bill-edit',
 	],
 
@@ -551,6 +566,22 @@ export default {
 		selectedCategoryFilter() {
 			return this.sortedFilterCategories.find(c => {
 				return c.id === this.selectedCategoryIdFilter
+			})
+		},
+		sortedFilterMembers() {
+			return [
+				{
+					id: null,
+					name: t('cospend', 'All members'),
+					activated: true,
+					userid: null,
+				},
+				...Object.values(this.cospend.projects[this.projectId].members).filter(m => m.activated),
+			]
+		},
+		selectedMemberFilter() {
+			return this.sortedFilterMembers.find(m => {
+				return m.id === this.selectedMemberIdFilter
 			})
 		},
 		sortedMultiActionCategories() {
@@ -707,6 +738,11 @@ export default {
 		onFilterPaymentModeChange(selected) {
 			if (selected !== null) {
 				this.$emit('set-paymentmode-filter', selected.id)
+			}
+		},
+		onFilterMemberChange(selected) {
+			if (selected !== null) {
+				this.$emit('set-member-filter', selected.id)
 			}
 		},
 		toggleSelectMode() {

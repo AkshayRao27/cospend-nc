@@ -13,6 +13,19 @@ Security release: brings in upstream 4.3.0, which stops Cospend from exposing sh
 - Synced with upstream 4.3.0 (see its entry below): share passwords are no longer returned by any API, the project owner's user ID is no longer exposed to shares above the caller's access level, and local projects whose ID contains '@' are permission-checked again @julien-nc
 - In Settings → Misc, "Hide my balance" now comes before "Use time in dates", matching how it is laid out in [PR #400](https://github.com/julien-nc/cospend-nc/pull/400)
 
+## Unreleased
+
+### Added
+
+- Add a member filter to the bill list filter block: it shows the bills the selected member paid or is among the owers of, applied server-side so it works with pagination on large bill lists @julien-nc [#411](https://github.com/julien-nc/cospend-nc/issues/411)
+
+### Fixed
+
+- Make bill creation via the API work and surface the actual error reason in the OCS meta message instead of hiding it in the response data: document every bill field in the OpenAPI spec (required fields, date/timestamp formats and units, repeat values), accept an empty `repeat` value for non-repeating bills, normalize millisecond timestamps sent by JS clients, reject invalid dates with an explicit `YYYY-MM-DD` hint and add working curl examples to the developer documentation @julien-nc [#371](https://github.com/julien-nc/cospend-nc/issues/371)
+- Make the "Attach share link to personal file" button fit the bill form column on small screens: it is now aligned with the other input fields and its label can wrap @julien-nc [#284](https://github.com/julien-nc/cospend-nc/issues/284)
+- Fix Cospend autoincrement sequences that are below the max id (broken by migrations copying rows with explicit ids), making it impossible to create new categories, payment modes or bills on some databases @julien-nc [#103](https://github.com/julien-nc/cospend-nc/issues/103)
+- Honor the "Only consider past bills to compute balances" admin setting in the project settlement and the statistics global balances, so all balances agree on whether future bills count (idea and report by @AkshayRao27 [#425](https://github.com/julien-nc/cospend-nc/issues/425))
+
 ## 4.4.0 – 2026-11-30
 
 ### Added
@@ -23,6 +36,7 @@ Security release: brings in upstream 4.3.0, which stops Cospend from exposing sh
 
 ### Changed
 
+- Describe every endpoint parameter (formats, units, accepted values) and every error response in the OpenAPI spec, and drop the `--allow-missing-docs` flag of the spec generator so the OpenAPI CI workflow now enforces complete documentation @julien-nc
 - Update npm and composer dependencies, build with Vite 8 and drop the eslint and stylelint plugins from the build to make it much faster @julien-nc
 - Support Nextcloud 34 and use PHP 8.4 in most CI test matrices @julien-nc
 

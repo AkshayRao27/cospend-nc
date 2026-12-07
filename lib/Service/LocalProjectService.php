@@ -63,6 +63,9 @@ use OCP\Security\ISecureRandom;
  */
 class LocalProjectService implements IProjectService {
 
+	// beyond this (year 5138 in seconds), a received timestamp is considered to be in milliseconds
+	private const MAX_TIMESTAMP_IN_SECONDS = 100000000000;
+
 	public array $defaultCategories;
 	public array $defaultPaymentModes;
 	private array $hardCodedCategoryNames;
@@ -660,21 +663,11 @@ class LocalProjectService implements IProjectService {
 			$membersFilteredBalance[$payerId] += $amount;
 			$membersPaid[$payerId] += $amount;
 
-			$nbOwerShares = 0.0;
+			$owerWeights = $this->getOwerWeights($owers);
+			$nbOwerShares = array_sum($owerWeights);
 			foreach ($owers as $ower) {
-				$owerWeight = $ower['weight'];
-				if ($owerWeight === 0.0) {
-					$owerWeight = 1.0;
-				}
-				$nbOwerShares += $owerWeight;
-			}
-			foreach ($owers as $ower) {
-				$owerWeight = $ower['weight'];
-				if ($owerWeight === 0.0) {
-					$owerWeight = 1.0;
-				}
 				$owerId = $ower['id'];
-				$spent = $amount / $nbOwerShares * $owerWeight;
+				$spent = $amount / $nbOwerShares * $owerWeights[$owerId];
 				$membersFilteredBalance[$owerId] -= $spent;
 				$membersSpent[$owerId] += $spent;
 				// membersPaidFor
@@ -752,22 +745,12 @@ class LocalProjectService implements IProjectService {
 			// spent value for all members is the bill amount (like the paid value)
 			$memberMonthlySpentStats[$month][$allMembersKey] += $amount;
 			// compute number of shares
-			$nbOwerShares = 0.0;
-			foreach ($owers as $ower) {
-				$owerWeight = $ower['weight'];
-				if ($owerWeight === 0.0) {
-					$owerWeight = 1.0;
-				}
-				$nbOwerShares += $owerWeight;
-			}
+			$owerWeights = $this->getOwerWeights($owers);
+			$nbOwerShares = array_sum($owerWeights);
 			// compute how much each ower has spent
 			foreach ($owers as $ower) {
-				$owerWeight = $ower['weight'];
-				if ($owerWeight === 0.0) {
-					$owerWeight = 1.0;
-				}
 				$owerId = $ower['id'];
-				$spent = $amount / $nbOwerShares * $owerWeight;
+				$spent = $amount / $nbOwerShares * $owerWeights[$owerId];
 				if (array_key_exists($owerId, $membersToDisplay)) {
 					$memberMonthlySpentStats[$month][$owerId] += $spent;
 				}
@@ -978,23 +961,23 @@ class LocalProjectService implements IProjectService {
 	public function getBills(
 		string $projectId, ?int $lastChanged = null, ?int $offset = 0, ?int $limit = null, bool $reverse = false,
 		?int $payerId = null, ?int $categoryId = null, ?int $paymentModeId = null, ?int $includeBillId = null,
-		?string $searchTerm = null, ?int $deleted = 0,
+		?string $searchTerm = null, ?int $deleted = 0, ?int $memberId = null,
 	): array {
 		if ($limit) {
 			$bills = $this->billMapper->getBillsWithLimit(
 				$projectId, null, null, null, $paymentModeId, $categoryId, null, null,
-				$lastChanged, $limit, $reverse, $offset, $payerId, $includeBillId, $searchTerm, $deleted
+				$lastChanged, $limit, $reverse, $offset, $payerId, $includeBillId, $searchTerm, $deleted, $memberId
 			);
 		} else {
 			$bills = $this->billMapper->getBillsClassic(
 				$projectId, null, null, null, $paymentModeId, $categoryId, null, null,
-				$lastChanged, null, $reverse, $payerId, $deleted
+				$lastChanged, null, $reverse, $payerId, $deleted, $memberId
 			);
 		}
 		$billIds = $this->billMapper->getAllBillIds($projectId, $deleted);
 		$ts = (new DateTime())->getTimestamp();
 		return [
-			'nb_bills' => $this->billMapper->countBills($projectId, $payerId, $categoryId, $paymentModeId, $deleted),
+			'nb_bills' => $this->billMapper->countBills($projectId, $payerId, $categoryId, $paymentModeId, $deleted, $memberId),
 			'bills' => $bills,
 			'allBillIds' => $billIds,
 			'timestamp' => $ts,
@@ -1007,6 +990,18 @@ class LocalProjectService implements IProjectService {
 			throw new CospendBasicException('', Http::STATUS_NOT_FOUND);
 		}
 		return $dbBillArray;
+	}
+
+	/**
+	 * Timestamps sent by clients are expected in seconds, but some clients
+	 * (JS Date.now()) send milliseconds. Values corresponding to a year
+	 * beyond 5138 cannot be intentional, so treat them as milliseconds.
+	 */
+	private function normalizeTimestamp(?int $timestamp): ?int {
+		if ($timestamp !== null && $timestamp > self::MAX_TIMESTAMP_IN_SECONDS) {
+			$timestamp = intdiv($timestamp, 1000);
+		}
+		return $timestamp;
 	}
 
 	/**
@@ -1047,11 +1042,13 @@ class LocalProjectService implements IProjectService {
 			$this->paymentModesProjectId = $projectId;
 		}
 
-		if ($repeat === null || $repeat === '' || strlen($repeat) !== 1) {
-			throw new CospendBasicException('Invalid repeat value (' . $repeat . ')', Http::STATUS_BAD_REQUEST);
-		} elseif (!in_array($repeat, Application::FREQUENCIES)) {
-			throw new CospendBasicException('Invalid repeat frequency value (' . $repeat . ')', Http::STATUS_BAD_REQUEST);
+		if ($repeat === null || $repeat === '') {
+			// clients send an empty repeat value for non-repeating bills
+			$repeat = Application::FREQUENCY_NO;
+		} elseif (strlen($repeat) !== 1 || !in_array($repeat, Application::FREQUENCIES, true)) {
+			throw new CospendBasicException('Invalid repeat value (' . $repeat . '), should be one of: ' . implode(', ', Application::FREQUENCIES), Http::STATUS_BAD_REQUEST);
 		}
+		$timestamp = $this->normalizeTimestamp($timestamp);
 		if ($repeatUntil !== null && $repeatUntil === '') {
 			$repeatUntil = null;
 		}
@@ -1062,7 +1059,7 @@ class LocalProjectService implements IProjectService {
 			} else {
 				$datetime = DateTime::createFromFormat('Y-m-d', $date);
 				if ($datetime === false) {
-					throw new CospendBasicException('Invalid date', Http::STATUS_BAD_REQUEST);
+					throw new CospendBasicException('Invalid date (' . $date . '), expected YYYY-MM-DD format', Http::STATUS_BAD_REQUEST);
 				}
 				$dateTs = $datetime->getTimestamp();
 			}
@@ -1071,6 +1068,9 @@ class LocalProjectService implements IProjectService {
 		}
 		if ($what === null) {
 			$what = '';
+		}
+		if ($comment !== null && mb_strlen($comment) > Application::MAX_COMMENT_LENGTH) {
+			throw new CospendBasicException('Comment is too long (max ' . Application::MAX_COMMENT_LENGTH . ' characters)', Http::STATUS_BAD_REQUEST);
 		}
 		if ($amount === null) {
 			throw new CospendBasicException('amount is required', Http::STATUS_BAD_REQUEST);
@@ -1502,9 +1502,10 @@ class LocalProjectService implements IProjectService {
 		}
 		$member = $dbMember->jsonSerialize();
 		// delete member if it has no bill and we are disabling it
+		// bills in the trash also count, deleting the member would corrupt them
 		if ($member['activated']
 			&& $activated === false
-			&& count($this->memberMapper->getBillIdsOfMember($memberId)) === 0
+			&& count($this->memberMapper->getBillIdsOfMember($memberId, null)) === 0
 		) {
 			$this->memberMapper->delete($dbMember);
 			return null;
@@ -1534,7 +1535,7 @@ class LocalProjectService implements IProjectService {
 			}
 		}
 
-		if ($weight !== null && $weight <= 0.0) {
+		if ($weight !== null && $weight < 0.0) {
 			throw new CospendBasicException('', Http::STATUS_BAD_REQUEST, ['weight' => $this->l10n->t('Not a valid decimal value')]);
 		}
 
@@ -1647,7 +1648,7 @@ class LocalProjectService implements IProjectService {
 		if (str_contains($name, '/')) {
 			throw new CospendBasicException('', Http::STATUS_BAD_REQUEST, ['error' => $this->l10n->t('Invalid member name')]);
 		}
-		if ($weight !== null && $weight <= 0.0) {
+		if ($weight !== null && $weight < 0.0) {
 			throw new CospendBasicException('', Http::STATUS_BAD_REQUEST, ['error' => $this->l10n->t('Weight is not a valid decimal value')]);
 		}
 		if ($color !== null && $color !== '' && strlen($color) !== 4 && strlen($color) !== 7) {
@@ -1686,6 +1687,17 @@ class LocalProjectService implements IProjectService {
 	}
 
 	/**
+	 * Upper bound for balances when the caller does not give one:
+	 * now if the admin chose to only consider past bills, otherwise none
+	 *
+	 * @return int|null
+	 */
+	private function getDefaultBalanceMaxTimestamp(): ?int {
+		$balancePastBillsOnly = $this->appConfig->getValueString(Application::APP_ID, 'balance_past_bills_only', '0', lazy: true) === '1';
+		return $balancePastBillsOnly ? time() : null;
+	}
+
+	/**
 	 * Get members of a project
 	 *
 	 * @param string $projectId
@@ -1701,14 +1713,28 @@ class LocalProjectService implements IProjectService {
 	}
 
 	/**
-	 * Upper bound for balances when the caller does not give one:
-	 * now if the admin chose to only consider past bills, otherwise none
+	 * Get the effective share weight of each ower of a bill.
+	 * A weight of 0 means the ower consumes no share of the bill.
+	 * If all owers have a weight of 0, they are all considered to have a weight of 1
+	 * so the bill can still be split and balances keep summing to zero.
 	 *
-	 * @return int|null
+	 * @param array $owers
+	 * @return array<int, float> ower id => effective weight
 	 */
-	private function getDefaultBalanceMaxTimestamp(): ?int {
-		$balancePastBillsOnly = $this->appConfig->getValueString(Application::APP_ID, 'balance_past_bills_only', '0', lazy: true) === '1';
-		return $balancePastBillsOnly ? time() : null;
+	private function getOwerWeights(array $owers): array {
+		$weights = [];
+		$total = 0.0;
+		foreach ($owers as $ower) {
+			$weight = (float)$ower['weight'];
+			$weights[$ower['id']] = $weight;
+			$total += $weight;
+		}
+		if ($total === 0.0) {
+			foreach ($weights as $owerId => $weight) {
+				$weights[$owerId] = 1.0;
+			}
+		}
+		return $weights;
 	}
 
 	/**
@@ -1738,21 +1764,11 @@ class LocalProjectService implements IProjectService {
 
 			$membersBalance[$payerId] += $amount;
 
-			$nbOwerShares = 0.0;
+			$owerWeights = $this->getOwerWeights($owers);
+			$nbOwerShares = array_sum($owerWeights);
 			foreach ($owers as $ower) {
-				$owerWeight = $ower['weight'];
-				if ($owerWeight === 0.0) {
-					$owerWeight = 1.0;
-				}
-				$nbOwerShares += $owerWeight;
-			}
-			foreach ($owers as $ower) {
-				$owerWeight = $ower['weight'];
-				if ($owerWeight === 0.0) {
-					$owerWeight = 1.0;
-				}
 				$owerId = $ower['id'];
-				$spent = $amount / $nbOwerShares * $owerWeight;
+				$spent = $amount / $nbOwerShares * $owerWeights[$owerId];
 				$membersBalance[$owerId] -= $spent;
 			}
 		}
@@ -1984,12 +2000,12 @@ class LocalProjectService implements IProjectService {
 	 * @throws \OCP\DB\Exception
 	 */
 	public function getLocalProjects(string $userId): array {
-		$projectIds = array_keys($this->getProjectNames($userId));
+		// numerical string project IDs become int array keys, cast them back to string
+		$projectIds = array_map('strval', array_keys($this->getProjectNames($userId)));
 
 		// get the projects
 		$projects = [];
 		foreach ($projectIds as $projectId) {
-			$projectId = (string)$projectId;
 			$projects[] = $this->getProjectInfoWithAccessLevel($projectId, $userId);
 		}
 
@@ -2265,7 +2281,8 @@ class LocalProjectService implements IProjectService {
 		$dbMemberToDelete = $this->memberMapper->getMemberById($projectId, $memberId);
 		if ($dbMemberToDelete !== null) {
 			$memberToDelete = $dbMemberToDelete->jsonSerialize();
-			if (count($this->memberMapper->getBillIdsOfMember($memberId)) === 0) {
+			// trashed bills also count, deleting the member would corrupt them
+			if (count($this->memberMapper->getBillIdsOfMember($memberId, null)) === 0) {
 				$this->memberMapper->delete($dbMemberToDelete);
 			} elseif ($memberToDelete['activated']) {
 				$dbMemberToDelete->setActivated(0);
@@ -2350,16 +2367,21 @@ class LocalProjectService implements IProjectService {
 		// validate params
 
 		if ($repeat !== null && $repeat !== '') {
-			if (!in_array($repeat, Application::FREQUENCIES)) {
+			if (!in_array($repeat, Application::FREQUENCIES, true)) {
 				throw new CospendBasicException('', Http::STATUS_BAD_REQUEST, ['repeat' => $this->l10n->t('Invalid value')]);
 			}
 		}
 
+		$timestamp = $this->normalizeTimestamp($timestamp);
 		if ($timestamp === null && $date !== null && $date !== '') {
 			$datetime = DateTime::createFromFormat('Y-m-d', $date);
 			if ($datetime === false) {
-				throw new CospendBasicException('', Http::STATUS_BAD_REQUEST, ['date' => $this->l10n->t('Invalid value')]);
+				throw new CospendBasicException('', Http::STATUS_BAD_REQUEST, ['date' => $this->l10n->t('Invalid value, expected YYYY-MM-DD format')]);
 			}
+		}
+
+		if ($comment !== null && mb_strlen($comment) > Application::MAX_COMMENT_LENGTH) {
+			throw new CospendBasicException('', Http::STATUS_BAD_REQUEST, ['message' => $this->l10n->t('Comment is too long, %s characters maximum', [Application::MAX_COMMENT_LENGTH])]);
 		}
 
 		if ($payer !== null) {

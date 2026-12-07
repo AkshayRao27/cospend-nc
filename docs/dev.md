@@ -1,122 +1,76 @@
-# Development
+# Development environment
 
-This document keeps local setup and validation steps minimal and environment-agnostic.
+Clone this repository and build:
 
-## Prerequisites
-
-- Node.js and npm
-- PHP with Composer dependencies installed
-- A Nextcloud instance where this app is available
-
-## Build and watch
-
-From the project root:
-
-```bash
+``` bash
+cd /var/www/.../nextcloud/apps
+git clone https://github.com/julien-nc/cospend-nc cospend
+cd cospend
 npm ci
 npm run watch
 ```
 
-For hot-module reload, use:
-
-```bash
+Or if you want to use HMR (hot module replacement),
+install the [Nextcloud HMR Enabler app](https://github.com/nextcloud/hmr_enabler)
+and run this in cospend directory:
+``` bash
 npm run serve
 ```
 
-## Cross-project architecture (4.0.1)
+# Database migrations and autoincrement sequences
 
-### Frontend
+A migration that copies rows into a table with an autoincrement id by inserting explicit ids must not assume the id sequence is updated: PostgreSQL only advances the sequence on automatic inserts, so the sequence can end up below the max id and the next automatic insert fails with a primary key violation. MySQL and SQLite raise the counter on explicit id inserts, but their counter can also end up too low after a database dump import.
 
-- `src/components/CrossProjectBalanceView.vue`
-  - Aggregated balances by person and currency
-  - Settlement entry point
-- `src/components/CrossProjectSettlement.vue`
-  - Full and partial settlement flow
-  - Optional per-project metadata (timestamp, payment mode, comment)
-- `src/components/CospendNavigation.vue`
-  - Cumulative balance footer rows
-- `src/components/CospendSettingsDialog.vue`
-  - Cumulative-balance display and sorting preferences
+This bit us in the past (see [issue #103](https://github.com/julien-nc/cospend-nc/issues/103)): after the categories and payment modes tables were renamed, the rows were copied with explicit ids and, on some installations, no new category or payment mode could be created anymore.
 
-Integration points:
+The `FixAutoincrementSequences` repair step (registered in `appinfo/info.xml`) runs on every app update and raises the autoincrement sequence of every Cospend table when it is below the max id. If you write a migration that copies rows with explicit ids, don't drop the source tables before the copy has succeeded, and let the repair step handle the sequence.
 
-- `src/App.vue`
-- `src/network.js`
-- `src/state.js`
+# Bill list filters and federation
 
-### Backend
+The bill list API (`getBills` in `ApiController`, `PublicApiController` and `OldApiController`) supports optional filter query params (`payerId`, `categoryId`, `paymentModeId`, `memberId`, `searchTerm`, ...). To add one: thread it through `LocalProjectService::getBills` -> `BillMapper` (bills query and `countBills` so pagination counts stay correct) and forward it in `FederatedProjectService::getBills`.
 
-- Routes in `appinfo/routes.php`
-  - `GET /apps/cospend/api/v1/cross-project-balances`
-  - `POST /apps/cospend/api/v1/cross-project-settlement`
-  - `GET /apps/cospend/cross-project` (page route)
-  - `GET /apps/cospend/cross-project/settle/{personKey}` (page route)
-- Controller endpoints in `lib/Controller/ApiController.php`
-- Page routes and initial-state restoration in `lib/Controller/PageController.php`
-- Core logic in `lib/Service/CospendService.php`
+For federated projects the filters are proxied to the server hosting the project. `FederatedProjectService` forwards the query params generically, and a remote server running an older Cospend simply ignores unknown params, so new filters degrade gracefully (no filtering instead of an error) without any version handshake.
 
-## URL routing for cross-project views
+# Public API
 
-Cross-project views are addressable via dedicated page routes, enabling bookmarks, reloads, and browser history.
+Plan was to make Cospend public API strictly identical to [IHateMoney API](https://ihatemoney.readthedocs.io/en/latest/api.html) but there is a restriction i couldn't bypass : the authentication system. IHateMoney uses the basic HTTP authentication, just like Nextcloud user authentication. So, to get a guest access to a Cospend project, this type of authentication was first rejected by Nextcloud user auth system and then accepted by Cospend with a huge latency.
 
-### Route scheme
+So the only differences between IHateMoney API and Cospend API are :
 
-| Route | Handler |
-|-------|---------|
-| `GET /apps/cospend/cross-project` | `PageController::indexCrossProject()` |
-| `GET /apps/cospend/cross-project/settle/{personKey}` | `PageController::indexCrossProjectSettlement()` |
+* The password has to be included in the URL path, just after the project ID, like that : `https://mynextcloud.org/index.php/apps/cospend/api/myproject/projectPassword/bills`
+* The parameter `payed_for` cannot be given multiple times like in IHateMoney. It has to be given once with coma separated values.
 
-These routes serve the same `main` template as the regular app, but provide additional initial state via `IInitialState`:
+That's it.
 
-- `restoredCrossProjectMode` — `"balances"` or `"settlement"`
-- `restoredCrossProjectPersonKey` — the `personKey` for the settlement target (validated server-side against live balance data)
+Detailed API description will come later.
 
-### personKey format
+The full OCS API (authenticated and public link access) is documented with the
+[Nextcloud OpenAPI extractor](https://github.com/nextcloud/openapi-extractor) and can be browsed with the
+OCS API Viewer Nextcloud app. On error, the reason is given in the OCS meta `message` field.
 
-Each person in a cross-project balance has a stable `personKey` that is safe to use in URLs:
+### Creating a bill with the OCS API
 
-- Nextcloud user: `user={userid}`
-- Anonymous member: `name={lowercased-hyphenated-name}` (e.g. `name=alice-bregenz`)
+When creating a bill, the required fields are `amount`, `payer`, `payedFor`, and a `date` (format `YYYY-MM-DD`)
+or a `timestamp` in seconds. `payedFor` is a comma-separated list of member IDs the bill is paid for.
+An empty `repeat` value (`""` or `null`) is accepted and means "never repeat".
 
-This key is computed in `CospendService::getPersonIdentifier()` and included in every `personBalances` API response entry.
-
-### Frontend restore flow
-
-1. `App.vue::getProjects()` calls `restoreInitialRouteState()` after loading projects.
-2. If `restoredCrossProjectMode` is set, `openCrossProjectBalances()` is called with the pending `personKey`.
-3. Because `CrossProjectBalanceView` is a lazy async component, the settlement target cannot be resolved until after balances load. The `personKey` is stored as `pendingSettlementPersonKey`; `CrossProjectBalanceView` emits `balances-loaded` when its API call completes, and `App.vue` resolves the pending key in `onBalancesLoaded()`.
-4. `popstate` events (browser back/forward) are handled by `onPopState()`, which re-parses the current pathname and transitions state accordingly.
-
-## API contract summary
-
-- `GET /apps/cospend/api/v1/cross-project-balances`
-  - returns currency and person-level balance aggregates
-- `POST /apps/cospend/api/v1/cross-project-settlement`
-  - creates one reimbursement bill per project breakdown entry
-  - validates project access, amounts, and optional metadata
-
-## Public API compatibility notes
-
-Compared with the IHateMoney API, guest usage differs in two places:
-
-- Project password is provided in the URL path.
-- `payed_for` is provided once as a comma-separated list.
-
-## Validation and tests
-
-Run backend tests from the project root:
+Here is a minimal example for a project accessed with a public share link, using a JSON body:
 
 ```bash
-php vendor/bin/phpunit --config tests/phpunit.xml tests/php/service/CrossProjectServiceTest.php
+curl -X POST 'https://mynextcloud.org/ocs/v2.php/apps/cospend/api/v1/public/projects/<shareToken>/<password>/bills' \
+    -H 'OCS-APIRequest: true' \
+    -H 'Content-Type: application/json' \
+    -d '{"date": "2026-12-06", "what": "Groceries", "payer": 1, "payedFor": "1,2", "amount": 38.5}'
 ```
 
-Run frontend production build check:
+For a project accessed with a Nextcloud user login, use basic authentication and the authenticated route:
 
 ```bash
-npm run build
+curl -u 'username:password' -X POST 'https://mynextcloud.org/ocs/v2.php/apps/cospend/api/v1/projects/<projectId>/bills' \
+    -H 'OCS-APIRequest: true' \
+    -H 'Content-Type: application/json' \
+    -d '{"date": "2026-12-06", "what": "Groceries", "payer": 1, "payedFor": "1,2", "amount": 38.5}'
 ```
 
-## References
-
-- `docs/IMPLEMENTATION_DETAILS.md`
-- `docs/releases/v4.0.1.md`
+On success the response data contains the created bill ID. On failure, the HTTP status is 400 and the OCS
+meta `message` contains the reason (for example `Invalid date (22.10.2026), expected YYYY-MM-DD format`).

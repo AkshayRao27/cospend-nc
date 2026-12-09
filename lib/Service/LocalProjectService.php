@@ -659,19 +659,24 @@ class LocalProjectService implements IProjectService {
 			$amount = $bill['amount'];
 			$owers = $bill['owers'];
 
-			$membersNbBills[$payerId]++;
-			$membersFilteredBalance[$payerId] += $amount;
-			$membersPaid[$payerId] += $amount;
+			// a bill can reference a member row that was deleted
+			$payerIsMember = array_key_exists($payerId, $membersNbBills);
+			if ($payerIsMember) {
+				$membersNbBills[$payerId]++;
+				$membersFilteredBalance[$payerId] += $amount;
+				$membersPaid[$payerId] += $amount;
+			}
 
-			$owerWeights = $this->getOwerWeights($owers);
-			$nbOwerShares = $this->getOwerSharesTotal($owers, $owerWeights);
+			[$owerWeights, $nbOwerShares] = $this->getOwerShares($owers);
 			foreach ($owers as $ower) {
 				$owerId = $ower['id'];
 				$spent = $amount / $nbOwerShares * $owerWeights[$owerId];
 				$membersFilteredBalance[$owerId] -= $spent;
 				$membersSpent[$owerId] += $spent;
 				// membersPaidFor
-				$membersPaidFor[$payerId][$owerId] += $spent;
+				if ($payerIsMember) {
+					$membersPaidFor[$payerId][$owerId] += $spent;
+				}
 				$membersPaidFor['total'][$owerId] += $spent;
 			}
 		}
@@ -745,8 +750,7 @@ class LocalProjectService implements IProjectService {
 			// spent value for all members is the bill amount (like the paid value)
 			$memberMonthlySpentStats[$month][$allMembersKey] += $amount;
 			// compute number of shares
-			$owerWeights = $this->getOwerWeights($owers);
-			$nbOwerShares = $this->getOwerSharesTotal($owers, $owerWeights);
+			[$owerWeights, $nbOwerShares] = $this->getOwerShares($owers);
 			// compute how much each ower has spent
 			foreach ($owers as $ower) {
 				$owerId = $ower['id'];
@@ -1096,6 +1100,10 @@ class LocalProjectService implements IProjectService {
 			if ($this->getMemberById($projectId, (int)$owerId) === null) {
 				throw new CospendBasicException('payed_for is not valid', Http::STATUS_BAD_REQUEST);
 			}
+		}
+		// each member can only be listed once among the owers
+		if (count($owerIds) !== count(array_unique(array_map('intval', $owerIds)))) {
+			throw new CospendBasicException('payed_for must not contain the same member twice', Http::STATUS_BAD_REQUEST);
 		}
 		// auto-categorisation: if no category provided and mapping exists, assign category
 		if ($autoCategorise && ($categoryId === null || $categoryId === 0) && $what !== '') {
@@ -1713,45 +1721,31 @@ class LocalProjectService implements IProjectService {
 	}
 
 	/**
-	 * Get the effective share weight of each ower of a bill.
+	 * Get the effective share weight of each ower of a bill and the total number of shares.
+	 * Shares are counted per ower row: a member listed twice among the owers is charged twice,
+	 * so it must also count twice here or the bill would be charged for more than its amount.
 	 * A weight of 0 means the ower consumes no share of the bill.
 	 * If all owers have a weight of 0, they are all considered to have a weight of 1
 	 * so the bill can still be split and balances keep summing to zero.
 	 *
 	 * @param array $owers
-	 * @return array<int, float> ower id => effective weight
+	 * @return array{0: array<int, float>, 1: float} ower id => effective weight, total number of shares
 	 */
-	private function getOwerWeights(array $owers): array {
+	private function getOwerShares(array $owers): array {
 		$weights = [];
-		$total = 0.0;
+		$nbShares = 0.0;
 		foreach ($owers as $ower) {
 			$weight = (float)$ower['weight'];
 			$weights[$ower['id']] = $weight;
-			$total += $weight;
+			$nbShares += $weight;
 		}
-		if ($total === 0.0) {
+		if ($nbShares === 0.0) {
 			foreach ($weights as $owerId => $weight) {
 				$weights[$owerId] = 1.0;
 			}
+			$nbShares = (float)count($owers);
 		}
-		return $weights;
-	}
-
-	/**
-	 * Total number of shares of a bill, counted per ower row: a member listed twice
-	 * among the owers is charged twice, so it must also count twice here or the
-	 * bill would be charged for more than its amount
-	 *
-	 * @param array $owers
-	 * @param array<int, float> $owerWeights from getOwerWeights()
-	 * @return float
-	 */
-	private function getOwerSharesTotal(array $owers, array $owerWeights): float {
-		$total = 0.0;
-		foreach ($owers as $ower) {
-			$total += $owerWeights[$ower['id']];
-		}
-		return $total;
+		return [$weights, $nbShares];
 	}
 
 	/**
@@ -1779,10 +1773,12 @@ class LocalProjectService implements IProjectService {
 			$amount = $bill['amount'];
 			$owers = $bill['owers'];
 
-			$membersBalance[$payerId] += $amount;
+			// a bill can reference a member row that was deleted
+			if (array_key_exists($payerId, $membersBalance)) {
+				$membersBalance[$payerId] += $amount;
+			}
 
-			$owerWeights = $this->getOwerWeights($owers);
-			$nbOwerShares = $this->getOwerSharesTotal($owers, $owerWeights);
+			[$owerWeights, $nbOwerShares] = $this->getOwerShares($owers);
 			foreach ($owers as $ower) {
 				$owerId = $ower['id'];
 				$spent = $amount / $nbOwerShares * $owerWeights[$owerId];
@@ -2424,6 +2420,10 @@ class LocalProjectService implements IProjectService {
 						throw new CospendBasicException('', Http::STATUS_BAD_REQUEST, ['payed_for' => $this->l10n->t('Not a valid choice')]);
 					}
 				}
+				// each member can only be listed once among the owers
+				if (count($owerIds) !== count(array_unique(array_map('intval', $owerIds)))) {
+					throw new CospendBasicException('', Http::STATUS_BAD_REQUEST, ['payed_for' => $this->l10n->t('A member can only be listed once')]);
+				}
 			}
 		}
 
@@ -2842,7 +2842,7 @@ class LocalProjectService implements IProjectService {
 				}
 			}
 		}
-		$owerIdsStr = implode(',', $owerIds);
+		$owerIdsStr = implode(',', array_unique($owerIds));
 		// if all owers are disabled, don't try to repeat the bill and remove repeat flag
 		if (count($owerIds) === 0) {
 			$this->editBill(
@@ -2875,7 +2875,9 @@ class LocalProjectService implements IProjectService {
 				$targetDatetime->getTimestamp(), $bill['comment'], $bill['repeatfreq']
 			);
 		} catch (\Throwable $e) {
-			$newBillId = 0;
+			// the bill was not repeated, the original keeps its repeat flag;
+			// don't crash the whole repetition cron over a single bad bill
+			return null;
 		}
 
 		$billObj = $this->billMapper->find($newBillId);

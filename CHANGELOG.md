@@ -4,14 +4,24 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/).
 Upstream releases follow [Semantic Versioning](http://semver.org/); fork releases use calendar versioning, `YYYY.M.N`, so that a fork build can never be confused with, or overwritten by, an upstream release of the same number.
 
-## 2026.10.1 – 2026-10-23 (fork release)
+## 2026.12.0 – 2026-12-10 (fork release)
 
-Security release: brings in upstream 4.3.0, which stops Cospend from exposing share passwords and tightens access checks.
+Brings in upstream 4.4.0 to 4.6.1, and moves the cross-project balances out of the fork into an app of their own.
+
+### Removed
+
+- The cross-project balances view and settlement are no longer part of this fork. They now live in [Cospend cross-project balances](https://github.com/AkshayRao27/cospend_crossproject), a separate app on the Nextcloud app store that also works with stock Cospend, through the plugin system upstream added in 4.4.0. Install it to keep the view. Old bookmarks to `/apps/cospend/cross-project` open Cospend instead of failing
+- The app also fixes a bug the built-in view had: a full settlement with someone who owes you in one project while you owe them in another now clears both projects. The fork spread the net amount over the projects in one direction, which left all of them open
 
 ### Changed
 
-- Synced with upstream 4.3.0 (see its entry below): share passwords are no longer returned by any API, the project owner's user ID is no longer exposed to shares above the caller's access level, and local projects whose ID contains '@' are permission-checked again @julien-nc
-- In Settings → Misc, "Hide my balance" now comes before "Use time in dates", matching how it is laid out in [PR #400](https://github.com/julien-nc/cospend-nc/pull/400)
+- Synced with upstream 4.6.1 (see the entries from 4.4.0 on below). Among other things: a plugin system, a user date format setting, members with a weight of 0, comments up to 10000 characters, a member filter in the bill list, and several security fixes. Requires Nextcloud 35 or later
+- "Hide my balance" is now upstream's version of it ([PR #400](https://github.com/julien-nc/cospend-nc/pull/400), merged in 4.6.0)
+- Navigation items added by other apps appear directly under "My cumulated balance" instead of at the bottom of the navigation
+
+### Fixed
+
+- Clicking a navigation item added by another app opens its view. The fork's URL handling closed it again straight away
 
 ## 4.6.1 – 2026-12-09
 
@@ -79,6 +89,15 @@ Security release: brings in upstream 4.3.0, which stops Cospend from exposing sh
 - Throw UnknownNotificationException instead of the deprecated InvalidArgumentException in the notifier @julien-nc [#407](https://github.com/julien-nc/cospend-nc/issues/407)
 - Create auto export files as the owner of the project, add unit tests for auto export @julien-nc
 - Fix NcSelect label style @julien-nc
+
+## 2026.10.1 – 2026-10-23 (fork release)
+
+Security release: brings in upstream 4.3.0, which stops Cospend from exposing share passwords and tightens access checks.
+
+### Changed
+
+- Synced with upstream 4.3.0 (see its entry below): share passwords are no longer returned by any API, the project owner's user ID is no longer exposed to shares above the caller's access level, and local projects whose ID contains '@' are permission-checked again @julien-nc
+- In Settings → Misc, "Hide my balance" now comes before "Use time in dates", matching how it is laid out in [PR #400](https://github.com/julien-nc/cospend-nc/pull/400)
 
 ## 4.3.0 – 2026-10-20
 

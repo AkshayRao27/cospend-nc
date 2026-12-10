@@ -32,17 +32,16 @@ Database migrations here **add columns and tables to your Cospend data**. They a
 
 | <sub><sup>Obligatory Emoji</sub></sup> | Feature | Status |
 |---|---|---|
-| 🧮 | **Cross-project balances & settlement**: aggregate balances across several projects & get one settlement plan covering all of them, with multi-currency support | [PR #396](https://github.com/julien-nc/cospend-nc/pull/396)|
-| 🙈 | **Hide my own balance**: an option to keep your own balance out of the balance & settlement views | [PR #400](https://github.com/julien-nc/cospend-nc/pull/400) |
+| 🧮 | **Cross-project balances & settlement**: aggregate balances across several projects & get one settlement plan covering all of them, with multi-currency support | moved to its own app, [Cospend cross-project balances](https://github.com/AkshayRao27/cospend_crossproject), which also works with stock Cospend |
 | 🏷️ | **Auto-categorise bills by title**: per-project `title → category` mappings, applied when a bill is created or edited without a category. Mappings build themselves up as you work, & can be applied retroactively or copied between projects | [PR #406](https://github.com/julien-nc/cospend-nc/pull/406) |
-| 💳 | **Default payment mode per category**: each category can define a payment mode that new bills inherit. Chains with the above: a bill categorised from its title also gets that category's payment mode | fork only, for now |
-| 🩹 | **Fixes not yet upstream**: qualified SQL columns in bill queries; the legacy `payment_mode` column derived from the correct project | fork only, for now |
+| 💳 | **Default payment mode per category**: each category can define a payment mode that new bills inherit. Chains with the above: a bill categorised from its title also gets that category's payment mode | [PR #418](https://github.com/julien-nc/cospend-nc/pull/418) |
+| 🩹 | **Fixes not yet upstream**: qualified SQL columns in bill queries; the legacy `payment_mode` column derived from the correct project | [PR #417](https://github.com/julien-nc/cospend-nc/pull/417) for the payment mode; the SQL fix is fork only, for now |
 
 Everything else is upstream's, tracked closely. See [CHANGELOG.md](CHANGELOG.md) for what landed when.
 
 ### A note on the open PRs
 
-Three of the features above are proposed upstream and are waiting on review. If they merge, they leave this fork and become part of Cospend proper (which is the goal). Until then, this fork is the only place to get them, and it will keep following upstream's `main`.
+Two of the features above are proposed upstream and are waiting on review. If they merge, they leave this fork and become part of Cospend proper (which is the goal). Until then, this fork is the only place to get them, and it will keep following upstream's `main`.
 
 ---
 
@@ -56,7 +55,7 @@ occ app:enable cospend
 occ upgrade          # runs the database migrations
 ```
 
-Requires the Nextcloud versions upstream supports (currently 33–36). If you already run upstream Cospend, this replaces it in place and keeps your data (but see the disclaimer about backups, which applies with particular force to that sentence).
+Requires the Nextcloud versions upstream supports (currently 35–36). If you already run upstream Cospend, this replaces it in place and keeps your data (but see the disclaimer about backups, which applies with particular force to that sentence).
 
 To go back to upstream Cospend, install it over this one. The extra columns this fork adds should theoretically be ignored by upstream's code, but I have not tested this.
 

@@ -37,6 +37,15 @@
 							</template>
 							{{ t('cospend', 'Import SplitWise project') }}
 						</NcActionButton>
+						<NcActionButton v-for="action in pluginCreateProjectActions"
+							:key="action.plugin.id + ':' + action.ep.id"
+							:close-after-click="true"
+							@click="onPluginCreateProjectActionClick(action)">
+							<template #icon>
+								<PluginIcon :src="action.ep.icon" />
+							</template>
+							{{ action.ep.name }}
+						</NcActionButton>
 					</NcActions>
 				</template>
 			</NcAppNavigationSearch>
@@ -71,21 +80,28 @@
 					<PendingInvitationsModal v-if="!pageIsPublic && showPendingInvitations"
 						:invitations="pendingInvitations"
 						@close="showPendingInvitations = false" />
-					<NcAppNavigationItem v-if="!pageIsPublic"
-						:name="showMyBalance && hasBalance ? t('cospend', 'Cumulative Balance') : t('cospend', 'Cross-project balances')"
-						@click="showCrossProjectBalanceView">
+					<NcAppNavigationItem v-if="!pageIsPublic && showMyBalance && myBalance !== null"
+						:name="t('cospend', 'My cumulated balance')">
 						<template #icon>
 							<ColoredAvatar :user="currentUserId" />
 						</template>
-						<template v-if="showMyBalance && hasBalance" #extra>
-							<div class="balance-chips">
-								<div v-for="(amount, currency) in myBalanceByCurrency"
-									:key="currency"
-									class="balance-item">
-									<span class="currency-chip">{{ currency }}</span>
-									<span class="balance-amount" :class="getBalanceClass(amount)">{{ formatBalanceAmount(amount) }}</span>
-								</div>
-							</div>
+						<template #counter>
+							<NcCounterBubble :class="balanceClass"
+								:count="myBalance"
+								:title="myBalance"
+								:raw="true" />
+						</template>
+					</NcAppNavigationItem>
+					<NcAppNavigationItem v-for="item in pluginNavItems"
+						:key="item.plugin.id + '-' + item.ep.id"
+						:name="item.ep.name"
+						@click="onPluginNavItemClick(item)">
+						<template #icon>
+							<PluginIcon :src="item.ep.icon" />
+						</template>
+						<template v-if="item.counter !== undefined && item.counter !== null" #counter>
+							<NcCounterBubble :count="item.counter"
+								:raw="typeof item.counter === 'string'" />
 						</template>
 					</NcAppNavigationItem>
 					<NcAppNavigationItem v-if="!pageIsPublic && pendingInvitations.length > 0"
@@ -150,9 +166,12 @@ import ColoredAvatar from './avatar/ColoredAvatar.vue'
 import * as constants from '../constants.js'
 import { strcmp, importCospendProject, importSWProject } from '../utils.js'
 
-import { emit } from '@nextcloud/event-bus'
+import { emit, subscribe, unsubscribe } from '@nextcloud/event-bus'
 import { showSuccess } from '@nextcloud/dialogs'
 import { getCurrentUser } from '@nextcloud/auth'
+
+import PluginIcon from '../plugin/PluginIcon.vue'
+import { getEntryPoints } from '../plugin/registry.js'
 
 export default {
 	name: 'CospendNavigation',
@@ -162,6 +181,7 @@ export default {
 		PendingInvitationsModal,
 		NewProjectModal,
 		AppNavigationProjectItem,
+		PluginIcon,
 		NcAppNavigation,
 		NcEmptyContent,
 		NcAppNavigationItem,
@@ -222,30 +242,31 @@ export default {
 			showPendingInvitations: false,
 			projectFilterQuery: '',
 			currentUserId: getCurrentUser()?.uid,
+			// plugin nav item counter overrides, keyed by 'pluginId::entryPointId';
+			// a key holding undefined (or being absent) means "use the registered counter"
+			pluginNavItemCounters: {},
 		}
 	},
 	computed: {
 		showMyBalance() {
 			return this.cospend.showMyBalance
 		},
-		myBalanceByCurrency() {
-			const byCurrency = {}
-			Object.values(this.projects)
+		myBalance() {
+			const cumulativeBalance = Object.values(this.projects)
 				.filter(p => p.archived_ts === null)
-				.forEach(project => {
-					const me = project.members.find(m => m.userid === this.currentUserId)
-					if (me && me.balance !== null && me.balance !== undefined) {
-						const currency = project.currencyname || 'EUR'
-						if (!byCurrency[currency]) {
-							byCurrency[currency] = 0
-						}
-						byCurrency[currency] += me.balance
-					}
+				.map(p => {
+					const me = p.members.find(m => m.userid === this.currentUserId)
+					return me ? me.balance : null
 				})
-			return byCurrency
+				.filter(b => b !== null)
+				.reduce((acc, balance) => acc + balance, 0)
+			return cumulativeBalance.toFixed(this.cospend.maxPrecision || 2)
 		},
-		hasBalance() {
-			return Object.keys(this.myBalanceByCurrency).length > 0
+		balanceClass() {
+			return {
+				balancePositive: this.myBalance >= 0.01,
+				balanceNegative: this.myBalance <= -0.01,
+			}
 		},
 		filteredProjectIds() {
 			const projectIds = this.showArchivedProjects ? this.archivedProjectIds : this.nonArchivedProjectIds
@@ -272,19 +293,93 @@ export default {
 				return Object.keys(this.projects)
 			}
 		},
+		pluginNavItems() {
+			return getEntryPoints('navItem').map((item) => ({
+				plugin: item.plugin,
+				ep: item.ep,
+				counter: this.pluginNavItemCounter(item.plugin.id, item.ep.id, item.ep.counter),
+			}))
+		},
+		pluginCreateProjectActions() {
+			return getEntryPoints('createProjectAction')
+		},
 		editionAccess() {
 			return this.selectedProjectId && this.projects[this.selectedProjectId].myaccesslevel >= constants.ACCESS.PARTICIPANT
 		},
 	},
 	beforeMount() {
 	},
+	mounted() {
+		subscribe('cospend:set-navitem-counter', this.onSetNavItemCounter)
+	},
+	beforeUnmount() {
+		unsubscribe('cospend:set-navitem-counter', this.onSetNavItemCounter)
+	},
 	methods: {
+		pluginNavItemCounterKey(pluginId, entryPointId) {
+			return pluginId + '::' + entryPointId
+		},
+		pluginNavItemCounter(pluginId, entryPointId, fallback) {
+			const override = this.pluginNavItemCounters[this.pluginNavItemCounterKey(pluginId, entryPointId)]
+			return override === undefined ? fallback : override
+		},
+		/**
+		 * Handle the 'cospend:set-navitem-counter' event: validate the payload and
+		 * store the counter override for one of the emitting plugin's own nav items.
+		 */
+		onSetNavItemCounter(payload) {
+			const { pluginId, navItemId, count } = payload ?? {}
+			if (typeof pluginId !== 'string' || pluginId === '') {
+				console.warn('[cospend] cospend:set-navitem-counter: missing pluginId, ignored')
+				return
+			}
+			const items = getEntryPoints('navItem').filter((item) => item.plugin.id === pluginId)
+			if (items.length === 0) {
+				console.warn(`[cospend] cospend:set-navitem-counter: plugin ${pluginId} has no visible navItem, ignored`)
+				return
+			}
+			let item
+			if (navItemId === undefined || navItemId === null || navItemId === '') {
+				if (items.length > 1) {
+					console.warn(`[cospend] cospend:set-navitem-counter: plugin ${pluginId} has several navItems, navItemId is required, ignored`)
+					return
+				}
+				item = items[0]
+			} else {
+				item = items.find((i) => i.ep.id === navItemId)
+				if (!item) {
+					console.warn(`[cospend] cospend:set-navitem-counter: plugin ${pluginId} has no navItem with id "${navItemId}", ignored`)
+					return
+				}
+			}
+			if (count !== null
+				&& (typeof count !== 'number' || !Number.isFinite(count))
+				&& (typeof count !== 'string' || count === '')) {
+				console.warn(`[cospend] cospend:set-navitem-counter: count must be a finite number, a non-empty string or null, ignored (plugin ${pluginId})`)
+				return
+			}
+			const key = this.pluginNavItemCounterKey(item.plugin.id, item.ep.id)
+			// null stores an explicit "no badge"; a number/string (re)sets the badge
+			this.pluginNavItemCounters[key] = count
+		},
 		toggleArchivedProjects() {
 			this.showArchivedProjects = !this.showArchivedProjects
-			emit('deselect-project')
+			emit('cospend:deselect-project')
 		},
 		showSettings() {
-			emit('show-settings')
+			emit('cospend:show-settings')
+		},
+		onPluginNavItemClick(item) {
+			emit('cospend:plugin-navitem-clicked', {
+				pluginId: item.plugin.id,
+				entryPointId: item.ep.id,
+			})
+		},
+		onPluginCreateProjectActionClick(action) {
+			emit('cospend:plugin-create-project-action', {
+				pluginId: action.plugin.id,
+				entryPointId: action.ep.id,
+			})
 		},
 		toggleMenu() {
 			this.opened = !this.opened
@@ -296,7 +391,7 @@ export default {
 			importCospendProject(() => {
 				this.importingProject = true
 			}, (data) => {
-				emit('project-imported', data)
+				emit('cospend:project-imported', data)
 				showSuccess(t('cospend', 'Project imported'))
 			}, () => {
 				this.importingProject = false
@@ -306,7 +401,7 @@ export default {
 			importSWProject(() => {
 				this.importingProject = true
 			}, (data) => {
-				emit('project-imported', data)
+				emit('cospend:project-imported', data)
 				showSuccess(t('cospend', 'Project imported'))
 			}, () => {
 				this.importingProject = false
@@ -317,105 +412,10 @@ export default {
 				this.importMenuOpen = false
 			}
 		},
-		formatBalanceAmount(amount) {
-			return new Intl.NumberFormat(navigator.language, {
-				minimumFractionDigits: 2,
-				maximumFractionDigits: this.cospend.maxPrecision || 2,
-			}).format(Math.abs(amount))
-		},
-		getBalanceClass(amount) {
-			return {
-				balancePositive: amount >= 0.01,
-				balanceNegative: amount <= -0.01,
-			}
-		},
-		showCrossProjectBalanceView() {
-			emit('show-cross-project-balances')
-		},
 	},
 }
 </script>
 
 <style scoped lang="scss">
-:deep(.app-navigation-entry-wrapper) {
-	display: flex !important;
-	align-items: center !important;
-}
-
-:deep(.app-navigation-entry) {
-	display: flex !important;
-	align-items: center !important;
-	width: 100% !important;
-	gap: 0 !important;
-}
-
-:deep(.app-navigation-entry__anchor) {
-	display: flex !important;
-	align-items: center !important;
-	flex: 1 !important;
-	gap: 12px !important;
-}
-
-:deep(.app-navigation-entry__name) {
-	white-space: nowrap !important;
-	overflow: hidden !important;
-	text-overflow: ellipsis !important;
-}
-
-:deep(.app-navigation-entry__utils) {
-	display: flex !important;
-	align-items: center !important;
-	justify-content: flex-end !important;
-}
-
-.balance-chips {
-	display: grid;
-	grid-template-columns: max-content max-content;
-	column-gap: 4px;
-	row-gap: 2px;
-	justify-content: end;
-	align-items: center;
-}
-
-.balance-item {
-	display: contents;
-}
-
-.balance-amount {
-	grid-column: 2;
-	justify-self: start;
-	text-align: left;
-	white-space: nowrap;
-	font-variant-numeric: tabular-nums;
-	font-feature-settings: 'tnum' 1;
-}
-
-.currency-chip {
-	grid-column: 1;
-	justify-self: end;
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	min-width: 2.8em;
-	padding: 1px 4px;
-	border-radius: 3px;
-	background: var(--color-background-dark);
-	font-size: 10px;
-	font-weight: 700;
-	text-align: center;
-	text-transform: uppercase;
-	white-space: nowrap;
-	font-variant-numeric: tabular-nums;
-	font-feature-settings: 'tnum' 1;
-}
-
-.balancePositive,
-.balance-positive {
-	color: var(--color-success);
-}
-
-.balanceNegative,
-.balance-negative {
-	color: var(--color-error);
-}
+// nothing
 </style>

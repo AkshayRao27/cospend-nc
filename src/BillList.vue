@@ -77,6 +77,15 @@
 						</template>
 						{{ multiToggleText }}
 					</NcActionButton>
+					<NcActionButton v-for="action in pluginBillListActions"
+						:key="action.plugin.id + ':' + action.ep.id"
+						:close-after-click="true"
+						@click="onPluginActionClick(action)">
+						<template #icon>
+							<PluginIcon :src="action.ep.icon" />
+						</template>
+						{{ action.ep.name }}
+					</NcActionButton>
 				</NcActions>
 			</div>
 			<Transition name="fade">
@@ -100,13 +109,22 @@
 						<CategoryMultiSelect
 							:value="selectedCategoryFilter"
 							:categories="sortedFilterCategories"
+							:input-label="t('cospend', 'Category')"
 							:placeholder="t('cospend', 'Select a category')"
 							@input="onFilterCategoryChange" />
 						<PaymentModeMultiSelect
 							:value="selectedPaymentModeFilter"
 							:payment-modes="sortedFilterPms"
+							:input-label="t('cospend', 'Payment mode')"
 							:placeholder="t('cospend', 'Select a payment mode')"
 							@input="onFilterPaymentModeChange" />
+						<MemberMultiSelect
+							:value="selectedMemberFilter"
+							:project-id="projectId"
+							:members="sortedFilterMembers"
+							:input-label="t('cospend', 'Member (who paid or for whom the bill was payed)')"
+							:placeholder="t('cospend', 'Select a member')"
+							@input="onFilterMemberChange" />
 					</div>
 				</div>
 			</Transition>
@@ -313,7 +331,11 @@ import NcTextField from '@nextcloud/vue/components/NcTextField'
 
 import PaymentModeMultiSelect from './components/PaymentModeMultiSelect.vue'
 import CategoryMultiSelect from './components/CategoryMultiSelect.vue'
+import MemberMultiSelect from './components/MemberMultiSelect.vue'
 import BillListItem from './components/BillListItem.vue'
+import PluginIcon from './plugin/PluginIcon.vue'
+
+import { getEntryPoints } from './plugin/registry.js'
 
 import InfiniteLoading from '@codog/vue3-infinite-loading'
 import { showSuccess, showError } from '@nextcloud/dialogs'
@@ -329,6 +351,8 @@ export default {
 	components: {
 		BillListItem,
 		CospendIcon,
+		PluginIcon,
+		MemberMultiSelect,
 		NcAppContentList,
 		NcActions,
 		NcActionButton,
@@ -392,11 +416,15 @@ export default {
 			type: Number,
 			default: null,
 		},
+		selectedMemberIdFilter: {
+			type: Number,
+			default: null,
+		},
 	},
 
 	emits: [
 		'duplicate-bill', 'load-more-bills', 'new-bill-clicked', 'move-bill-clicked',
-		'reset-filters', 'set-category-filter', 'set-paymentmode-filter', 'reset-selection',
+		'reset-filters', 'set-category-filter', 'set-paymentmode-filter', 'set-member-filter', 'reset-selection',
 		'items-deleted', 'multi-bill-edit',
 	],
 
@@ -418,6 +446,12 @@ export default {
 	computed: {
 		project() {
 			return this.cospend.projects[this.projectId]
+		},
+		pluginBillListActions() {
+			return getEntryPoints('billListAction').filter(({ ep }) => {
+				return ep.minAccessLevel <= (this.project?.myaccesslevel ?? 0)
+					&& this.editionAccess
+			})
 		},
 		nbBills() {
 			return this.totalBillNumber
@@ -534,6 +568,22 @@ export default {
 				return c.id === this.selectedCategoryIdFilter
 			})
 		},
+		sortedFilterMembers() {
+			return [
+				{
+					id: null,
+					name: t('cospend', 'All members'),
+					activated: true,
+					userid: null,
+				},
+				...Object.values(this.cospend.projects[this.projectId].members).filter(m => m.activated),
+			]
+		},
+		selectedMemberFilter() {
+			return this.sortedFilterMembers.find(m => {
+				return m.id === this.selectedMemberIdFilter
+			})
+		},
 		sortedMultiActionCategories() {
 			return [
 				{
@@ -609,6 +659,13 @@ export default {
 	},
 
 	methods: {
+		onPluginActionClick(action) {
+			emit('cospend:plugin-billlist-action', {
+				pluginId: action.plugin.id,
+				entryPointId: action.ep.id,
+				projectId: this.projectId,
+			})
+		},
 		infiniteHandler($state) {
 			this.$emit('load-more-bills', this.projectId, $state, this.trashbinEnabled)
 		},
@@ -623,14 +680,14 @@ export default {
 			this.updateBillFilterQuery(e.target.value)
 		}, 2000),
 		updateBillFilterQuery(query) {
-			emit('bill-search', { query })
+			emit('cospend:bill-search', { query })
 		},
 		onCloseTrashbinClicked() {
 			this.selectedBillIds = []
-			emit('close-trashbin', this.projectId)
+			emit('cospend:close-trashbin', this.projectId)
 		},
 		onAddMemberClicked() {
-			emit('new-member-clicked', this.projectId)
+			emit('cospend:new-member-clicked', this.projectId)
 		},
 		onAddBillClicked() {
 			if (!this.editionAccess || !this.oneActiveMember) {
@@ -648,7 +705,7 @@ export default {
 					this.selectedBillIds.push(bill.id)
 				}
 			} else {
-				emit('bill-clicked', { projectId: this.projectId, billId: bill.id })
+				emit('cospend:bill-clicked', { projectId: this.projectId, billId: bill.id })
 			}
 		},
 		onItemMove(bill) {
@@ -656,12 +713,12 @@ export default {
 		},
 		showTrashbin() {
 			this.selectedBillIds = []
-			emit('trashbin-clicked', this.projectId)
+			emit('cospend:trashbin-clicked', this.projectId)
 		},
 		clearTrashBin() {
 			this.showClearTrashBinConfirmation = false
 			this.selectedBillIds = []
-			emit('clear-trashbin-clicked', this.projectId)
+			emit('cospend:clear-trashbin-clicked', this.projectId)
 		},
 		toggleFilterMode(emit = true, enabled = null) {
 			if (enabled === null) {
@@ -681,6 +738,11 @@ export default {
 		onFilterPaymentModeChange(selected) {
 			if (selected !== null) {
 				this.$emit('set-paymentmode-filter', selected.id)
+			}
+		},
+		onFilterMemberChange(selected) {
+			if (selected !== null) {
+				this.$emit('set-member-filter', selected.id)
 			}
 		},
 		toggleSelectMode() {
@@ -742,7 +804,7 @@ export default {
 		},
 		confirmedRestoreSelection() {
 			this.showRestorationConfirmation = false
-			emit('restore-bills', this.selectedBillIds)
+			emit('cospend:restore-bills', this.selectedBillIds)
 			this.selectedBillIds = []
 		},
 	},
@@ -762,6 +824,11 @@ export default {
 		gap: 4px;
 		padding: var(--app-navigation-padding);
 		padding-left: calc(var(--default-clickable-area) + 12px);
+		/* the floating sidebar toggle overlaps the list pane when it spans the
+		   full content width: keep the header actions clear of it */
+		@media only screen and (width < 1024px) {
+			padding-right: calc(var(--default-clickable-area) + 12px);
+		}
 
 		.header-trashbin-icon {
 			color: var(--color-text-error);

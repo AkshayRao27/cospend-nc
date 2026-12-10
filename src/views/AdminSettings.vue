@@ -20,6 +20,11 @@
 					@update:model-value="saveBalancePastBillsOnly">
 					{{ t('cospend', 'Only consider past bills to compute balances') }}
 				</NcFormBoxSwitch>
+				<NcFormBoxSwitch :model-value="state.enable_demo_plugin"
+					:disabled="loading"
+					@update:model-value="saveEnableDemoPlugin">
+					{{ t('cospend', 'Enable the demo UI plugin (to test the plugin system)') }}
+				</NcFormBoxSwitch>
 				<NcFormBoxSwitch :model-value="state.auto_categorization_enabled"
 					:disabled="loading"
 					@update:model-value="saveAutoCategorizationEnabled">
@@ -126,10 +131,14 @@ export default {
 				showSuccess(t('cospend', '{count} bill(s) categorised', { count }))
 			}).catch((error) => {
 				console.error('Failed to auto-categorize all', error)
-				showError(getErrorMessage(error, t('cospend', 'Failed to auto-categorise all bills')))
+				showError(t('cospend', 'Failed to auto-categorise all bills') + ': ' + getErrorMessage(error))
 			}).then(() => {
 				this.autoCategorizingAll = false
 			})
+		},
+		saveEnableDemoPlugin(value) {
+			this.state.enable_demo_plugin = value
+			this.saveOptions({ enable_demo_plugin: value ? '1' : '0' })
 		},
 	},
 }

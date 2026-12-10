@@ -19,14 +19,15 @@
 			:show-details="shouldShowDetails"
 			@update:showDetails="showList">
 			<template #list>
-				<CrossProjectBalanceView
-					v-if="mode === 'cross-project-balances'"
-					ref="crossProjectBalanceView"
-					@close="onCloseCrossProjectBalances"
-					@balances-loaded="onBalancesLoaded"
-					@settlement-person-selected="onSettlementPersonSelected" />
+				<div v-if="mode === 'plugin' && pluginListView" class="plugin-list-pane">
+					<PluginHost
+						:tag="pluginListView"
+						:plugin-id="pluginView.pluginId"
+						:project-id="pluginView.projectId"
+						:plugin-context="pluginContext" />
+				</div>
 				<BillList
-					v-else-if="currentProjectId"
+					v-if="showBillList"
 					ref="billList"
 					:loading="billsLoading"
 					:project-id="currentProjectId"
@@ -37,9 +38,11 @@
 					:trashbin-enabled="trashbinEnabled"
 					:selected-category-id-filter="selectedCategoryFilter"
 					:selected-payment-mode-id-filter="selectedPaymentModeFilter"
+					:selected-member-id-filter="selectedMemberFilter"
 					@reset-filters="onResetFilters"
 					@set-category-filter="onSetCategoryFilter"
 					@set-paymentmode-filter="onSetPaymentModeFilter"
+					@set-member-filter="onSetMemberFilter"
 					@load-more-bills="loadMoreBills"
 					@items-deleted="onBillsDeleted"
 					@multi-bill-edit="onMultiBillEdit"
@@ -49,6 +52,12 @@
 					@move-bill-clicked="onMoveBillClicked" />
 			</template>
 			<div class="content-details-wrapper">
+				<PluginHost
+					v-if="mode === 'plugin' && pluginView"
+					:tag="pluginView.view"
+					:plugin-id="pluginView.pluginId"
+					:project-id="pluginView.projectId"
+					:plugin-context="pluginContext" />
 				<BillForm
 					v-if="currentBill !== null && mode === 'edition'"
 					:bill="currentBill"
@@ -60,34 +69,13 @@
 					@perso-bills-created="onPersoBillsCreated"
 					@duplicate-bill="onDuplicateBill"
 					@repeat-bill-now="onRepeatBillNow" />
-				<NcModal v-if="showMoveModal"
-					size="normal"
-					@close="showMoveModal = false">
-					<MoveToProjectList
-						:bill="billToMove"
-						:project-id="currentProjectId" />
-				</NcModal>
 				<StatisticsContentDetails
-					v-else-if="mode === 'stats'"
+					v-if="mode === 'stats'"
 					:project-id="currentProjectId" />
 				<ProjectSettlement
 					v-else-if="mode === 'settle'"
 					:project-id="currentProjectId"
 					@auto-settled="onAutoSettled" />
-				<CrossProjectSettlement
-					v-if="mode === 'cross-project-balances' && currentSettlementPerson"
-					:current-settlement-person="currentSettlementPerson"
-					@cancel-settlement="onCancelSettlement"
-					@settlement-created="onSettlementCreated" />
-				<NcEmptyContent v-else-if="mode === 'cross-project-balances'"
-					class="central-empty-content"
-					:name="t('cospend', 'Select a person to settle')"
-					:title="t('cospend', 'Select a person to settle')"
-					:description="t('cospend', 'Use the Settle button in the balances list to start a cross-project settlement.')">
-					<template #icon>
-						<ReimburseIcon />
-					</template>
-				</NcEmptyContent>
 				<NcEmptyContent v-show="showProjectEmptyContent"
 					class="central-empty-content"
 					:name="t('cospend', 'What do you want to do?')"
@@ -153,6 +141,22 @@
 				<div @click="() => {}" />
 			</div>
 		</NcAppContent>
+		<NcModal v-if="pluginModalView"
+			size="normal"
+			@close="closePluginModal">
+			<PluginHost
+				:tag="pluginModalView.view"
+				:plugin-id="pluginModalView.pluginId"
+				:project-id="pluginModalView.projectId"
+				:plugin-context="pluginContext" />
+		</NcModal>
+		<NcModal v-if="showMoveModal"
+			size="normal"
+			@close="showMoveModal = false">
+			<MoveToProjectList
+				:bill="billToMove"
+				:project-id="currentProjectId" />
+		</NcModal>
 		<CospendSettingsDialog
 			@update-max-precision="onUpdateMaxPrecision" />
 		<CospendAppSidebar
@@ -193,7 +197,7 @@ import isMobile from './mixins/isMobile.js'
 
 import { generateUrl } from '@nextcloud/router'
 import { getCurrentUser } from '@nextcloud/auth'
-import { subscribe, unsubscribe } from '@nextcloud/event-bus'
+import { subscribe, unsubscribe, emit } from '@nextcloud/event-bus'
 import moment from '@nextcloud/moment'
 import {
 	showSuccess,
@@ -205,21 +209,21 @@ import { defineAsyncComponent } from 'vue'
 
 import * as network from './network.js'
 import * as constants from './constants.js'
-import { rgbObjToHex, slugify } from './utils.js'
+import { rgbObjToHex, slugify, getErrorMessage } from './utils.js'
+import { findEntryPoint, snapshot, pickFields, EDITABLE_BILL_FIELDS, EDITABLE_MEMBER_FIELDS } from './plugin/registry.js'
 
 export default {
 	name: 'App',
 	components: {
 		CospendNavigation: defineAsyncComponent(() => import('./components/CospendNavigation.vue')),
 		CospendSettingsDialog: defineAsyncComponent(() => import('./components/CospendSettingsDialog.vue')),
-		CrossProjectBalanceView: defineAsyncComponent(() => import('./components/CrossProjectBalanceView.vue')),
-		CrossProjectSettlement: defineAsyncComponent(() => import('./components/CrossProjectSettlement.vue')),
 		BillList: defineAsyncComponent(() => import('./BillList.vue')),
 		BillForm: defineAsyncComponent(() => import('./BillForm.vue')),
 		StatisticsContentDetails: defineAsyncComponent(() => import('./components/statistics/StatisticsContentDetails.vue')),
 		ProjectSettlement: defineAsyncComponent(() => import('./ProjectSettlement.vue')),
 		CospendAppSidebar: defineAsyncComponent(() => import('./components/CospendAppSidebar.vue')),
 		MoveToProjectList: defineAsyncComponent(() => import('./components/MoveToProjectList.vue')),
+		PluginHost: defineAsyncComponent(() => import('./plugin/PluginHost.vue')),
 		NcContent: defineAsyncComponent(() => import('@nextcloud/vue/components/NcContent')),
 		NcAppContent: defineAsyncComponent(() => import('@nextcloud/vue/components/NcAppContent')),
 		NcEmptyContent,
@@ -254,6 +258,7 @@ export default {
 			filterQuery: null,
 			selectedCategoryFilter: null,
 			selectedPaymentModeFilter: null,
+			selectedMemberFilter: null,
 			isSidebarOpen: false,
 			activeSidebarTab: 'sharing',
 			selectedMemberId: null,
@@ -261,19 +266,30 @@ export default {
 			billToMove: null,
 			pendingInvitations: [],
 			unreachableFederatedProject: [],
-			currentSettlementPerson: null,
-			pendingSettlementPersonKey: null,
-			pendingSettlementPushState: false,
+			routedPathname: window.location.pathname,
+			// plugin system: the currently active plugin view (content display)
+			pluginView: null,
+			// plugin system: the currently open plugin dialog (modal display)
+			pluginModalView: null,
+			// plugin system: whether the mobile layout currently shows the plugin's list view
+			pluginListVisible: false,
 		}
 	},
 	computed: {
 		shouldShowDetails() {
-			// on mobile NcAppContent shows either the list or the details, so the balances list
-			// is only reachable while no settlement is open
-			if (this.mode === 'cross-project-balances') {
-				return this.currentSettlementPerson !== null
+			if (this.mode === 'plugin') {
+				if (this.pluginListView && this.pluginListVisible) {
+					return false
+				}
+				return true
 			}
 			return (this.currentBill && this.currentBill !== null) || !['edition', 'normal'].includes(this.mode)
+		},
+		pluginListView() {
+			return (this.mode === 'plugin' && this.pluginView) ? this.pluginView.listView : null
+		},
+		showBillList() {
+			return !!this.currentProjectId && !this.pluginListView
 		},
 		showProjectEmptyContent() {
 			return this.currentProjectId
@@ -356,6 +372,52 @@ export default {
 				? this.currentProject.nb_trashbin_bills || 0
 				: this.currentProject.nb_bills || 0
 		},
+		pluginContext() {
+			const view = this.pluginModalView ?? (this.mode === 'plugin' ? this.pluginView : null)
+			if (!view) {
+				return null
+			}
+			const pageIsPublic = !!this.cospend.pageIsPublic
+			let user = null
+			if (!pageIsPublic) {
+				const u = getCurrentUser()
+				user = u ? { uid: u.uid, displayName: u.displayName } : null
+			}
+			const projects = snapshot(this.projects)
+			const members = snapshot(this.members)
+			const context = {
+				user,
+				pageIsPublic,
+				projects,
+				members,
+				project: null,
+				accessLevel: null,
+				member: null,
+				bill: null,
+			}
+			if (view.projectId && this.projects[view.projectId]) {
+				context.project = projects[view.projectId]
+				context.accessLevel = this.projects[view.projectId].myaccesslevel
+			}
+			if (view.memberId !== null && view.projectId) {
+				context.member = members[view.projectId]?.[view.memberId] ?? null
+			}
+			if (view.billId !== null && view.projectId) {
+				const bill = this.bills[view.projectId]?.[view.billId]
+					?? (this.billLists[view.projectId] ?? []).find((b) => b.id === view.billId)
+				context.bill = bill ? snapshot(bill) : null
+			}
+			return context
+		},
+	},
+	watch: {
+		// plugin system: notify plugins when their view is closed by a mode change
+		mode(newMode, oldMode) {
+			if (oldMode === 'plugin' && newMode !== 'plugin' && this.pluginView) {
+				this.emitViewActive(this.pluginView, false)
+				this.pluginView = null
+			}
+		},
 	},
 	created() {
 		this.getProjects()
@@ -364,84 +426,500 @@ export default {
 		window.addEventListener('popstate', this.onPopState)
 
 		subscribe('nextcloud:unified-search:search', this.filter)
-		subscribe('bill-search', this.filter)
+		subscribe('cospend:bill-search', this.filter)
 		subscribe('nextcloud:unified-search:reset', this.cleanSearch)
 
-		subscribe('project-clicked', this.onProjectClicked)
-		subscribe('delete-project', this.onDeleteProject)
-		subscribe('archive-project', this.archiveProject)
-		subscribe('deselect-project', this.deselectProject)
-		subscribe('project-imported', this.onProjectImported)
-		subscribe('stats-clicked', this.onStatsClicked)
-		subscribe('settle-clicked', this.onSettleClicked)
-		subscribe('detail-clicked', this.onDetailClicked)
-		subscribe('share-clicked', this.onShareClicked)
-		subscribe('new-member-clicked', this.onNewMemberClicked)
-		subscribe('member-edited', this.onMemberEdited)
-		subscribe('member-click', this.onNavMemberClick)
-		subscribe('create-project', this.onCreateProject)
-		subscribe('save-option', this.onSaveOption)
-		subscribe('restore-bill', this.onRestoreBill)
-		subscribe('restore-bills', this.onRestoreBills)
-		subscribe('delete-bill', this.onDeleteBill)
-		subscribe('bill-moved', this.onBillMoved)
-		subscribe('bill-clicked', this.onBillClicked)
-		subscribe('reload-bills', this.onReloadBills)
+		subscribe('cospend:project-clicked', this.onProjectClicked)
+		subscribe('cospend:select-project', this.onProjectClicked)
+		subscribe('cospend:delete-project', this.onDeleteProject)
+		subscribe('cospend:archive-project', this.onArchiveProject)
+		subscribe('cospend:deselect-project', this.deselectProject)
+		subscribe('cospend:project-imported', this.onProjectImported)
+		subscribe('cospend:stats-clicked', this.onStatsClicked)
+		subscribe('cospend:settle-clicked', this.onSettleClicked)
+		subscribe('cospend:detail-clicked', this.onDetailClicked)
+		subscribe('cospend:share-clicked', this.onShareClicked)
+		subscribe('cospend:new-member-clicked', this.onNewMemberClicked)
+		subscribe('cospend:member-edited', this.onMemberEdited)
+		subscribe('cospend:member-click', this.onNavMemberClick)
+		subscribe('cospend:create-project', this.onCreateProject)
+		subscribe('cospend:save-option', this.onSaveOption)
+		subscribe('cospend:restore-bill', this.onRestoreBill)
+		subscribe('cospend:restore-bills', this.onRestoreBills)
+		subscribe('cospend:delete-bill', this.onDeleteBill)
+		subscribe('cospend:bill-moved', this.onBillMoved)
+		subscribe('cospend:bill-clicked', this.onBillClicked)
+		subscribe('cospend:reload-bills', this.onReloadBills)
 
-		subscribe('trashbin-clicked', this.onTrashbinClicked)
-		subscribe('close-trashbin', this.onCloseTrashbinClicked)
-		subscribe('clear-trashbin-clicked', this.onClearTrashBinClicked)
+		subscribe('cospend:trashbin-clicked', this.onTrashbinClicked)
+		subscribe('cospend:close-trashbin', this.onCloseTrashbinClicked)
+		subscribe('cospend:clear-trashbin-clicked', this.onClearTrashBinClicked)
 
-		subscribe('add-project', this.addProject)
-		subscribe('remove-pending-invitation', this.removePendingInvitation)
-		subscribe('remove-project', this.removeProject)
-		subscribe('remove-unreachable-project', this.removeUnreachableProject)
-		subscribe('show-cross-project-balances', this.onShowCrossProjectBalances)
-		subscribe('cross-project-settlement-person-selected', this.onSettlementPersonSelected)
+		subscribe('cospend:add-project', this.addProject)
+		subscribe('cospend:remove-pending-invitation', this.removePendingInvitation)
+		subscribe('cospend:remove-project', this.removeProject)
+		subscribe('cospend:remove-unreachable-project', this.removeUnreachableProject)
+
+		// plugin system: entry point activation events (plugin → Cospend)
+		subscribe('cospend:plugin-navitem-clicked', this.onPluginNavItemClicked)
+		subscribe('cospend:plugin-create-project-action', this.onPluginCreateProjectAction)
+		subscribe('cospend:plugin-project-action', this.onPluginProjectAction)
+		subscribe('cospend:plugin-member-action', this.onPluginMemberAction)
+		subscribe('cospend:plugin-bill-action', this.onPluginBillAction)
+		subscribe('cospend:plugin-billlist-action', this.onPluginBillListAction)
+		// plugin system: plugin-only action events
+		subscribe('cospend:close-plugin-view', this.onPluginCloseView)
+		subscribe('cospend:show-plugin-details', this.onPluginShowDetails)
+		subscribe('cospend:refresh-project', this.onPluginRefreshProject)
+		// plugin system: action events shared with Cospend's own UI
+		// (cospend:select-project, cospend:deselect-project, cospend:archive-project,
+		// cospend:create-project, cospend:delete-bill are subscribed above,
+		// along with Cospend's own emitters)
+		subscribe('cospend:create-bill', this.onCreateBill)
+		subscribe('cospend:save-member', this.onSaveMember)
+		subscribe('cospend:save-bill', this.onSaveBill)
+		subscribe('cospend:delete-member', this.onDeleteMember)
 	},
 	beforeUnmount() {
 		window.removeEventListener('popstate', this.onPopState)
 
 		unsubscribe('nextcloud:unified-search:search', this.filter)
-		unsubscribe('bill-search', this.filter)
+		unsubscribe('cospend:bill-search', this.filter)
 		unsubscribe('nextcloud:unified-search:reset', this.cleanSearch)
 
-		unsubscribe('project-clicked', this.onProjectClicked)
-		unsubscribe('delete-project', this.onDeleteProject)
-		unsubscribe('archive-project', this.archiveProject)
-		unsubscribe('deselect-project', this.deselectProject)
-		unsubscribe('project-imported', this.onProjectImported)
-		unsubscribe('stats-clicked', this.onStatsClicked)
-		unsubscribe('settle-clicked', this.onSettleClicked)
-		unsubscribe('detail-clicked', this.onDetailClicked)
-		unsubscribe('share-clicked', this.onShareClicked)
-		unsubscribe('new-member-clicked', this.onNewMemberClicked)
-		unsubscribe('member-edited', this.onMemberEdited)
-		unsubscribe('member-click', this.onNavMemberClick)
-		unsubscribe('create-project', this.onCreateProject)
-		unsubscribe('save-option', this.onSaveOption)
-		unsubscribe('restore-bill', this.onRestoreBill)
-		unsubscribe('restore-bills', this.onRestoreBills)
-		unsubscribe('delete-bill', this.onDeleteBill)
-		unsubscribe('bill-moved', this.onBillMoved)
-		unsubscribe('bill-clicked', this.onBillClicked)
-		unsubscribe('reload-bills', this.onReloadBills)
+		unsubscribe('cospend:project-clicked', this.onProjectClicked)
+		unsubscribe('cospend:select-project', this.onProjectClicked)
+		unsubscribe('cospend:delete-project', this.onDeleteProject)
+		unsubscribe('cospend:archive-project', this.onArchiveProject)
+		unsubscribe('cospend:deselect-project', this.deselectProject)
+		unsubscribe('cospend:project-imported', this.onProjectImported)
+		unsubscribe('cospend:stats-clicked', this.onStatsClicked)
+		unsubscribe('cospend:settle-clicked', this.onSettleClicked)
+		unsubscribe('cospend:detail-clicked', this.onDetailClicked)
+		unsubscribe('cospend:share-clicked', this.onShareClicked)
+		unsubscribe('cospend:new-member-clicked', this.onNewMemberClicked)
+		unsubscribe('cospend:member-edited', this.onMemberEdited)
+		unsubscribe('cospend:member-click', this.onNavMemberClick)
+		unsubscribe('cospend:create-project', this.onCreateProject)
+		unsubscribe('cospend:save-option', this.onSaveOption)
+		unsubscribe('cospend:restore-bill', this.onRestoreBill)
+		unsubscribe('cospend:restore-bills', this.onRestoreBills)
+		unsubscribe('cospend:delete-bill', this.onDeleteBill)
+		unsubscribe('cospend:bill-moved', this.onBillMoved)
+		unsubscribe('cospend:bill-clicked', this.onBillClicked)
+		unsubscribe('cospend:reload-bills', this.onReloadBills)
 
-		unsubscribe('trashbin-clicked', this.onTrashbinClicked)
-		unsubscribe('close-trashbin', this.onCloseTrashbinClicked)
-		unsubscribe('clear-trashbin-clicked', this.onClearTrashBinClicked)
+		unsubscribe('cospend:trashbin-clicked', this.onTrashbinClicked)
+		unsubscribe('cospend:close-trashbin', this.onCloseTrashbinClicked)
+		unsubscribe('cospend:clear-trashbin-clicked', this.onClearTrashBinClicked)
 
-		unsubscribe('add-project', this.addProject)
-		unsubscribe('remove-pending-invitation', this.removePendingInvitation)
-		unsubscribe('remove-project', this.removeProject)
-		unsubscribe('remove-unreachable-project', this.removeUnreachableProject)
-		unsubscribe('show-cross-project-balances', this.onShowCrossProjectBalances)
-		unsubscribe('cross-project-settlement-person-selected', this.onSettlementPersonSelected)
+		unsubscribe('cospend:add-project', this.addProject)
+		unsubscribe('cospend:remove-pending-invitation', this.removePendingInvitation)
+		unsubscribe('cospend:remove-project', this.removeProject)
+		unsubscribe('cospend:remove-unreachable-project', this.removeUnreachableProject)
+
+		// plugin system: entry point activation events (plugin → Cospend)
+		unsubscribe('cospend:plugin-navitem-clicked', this.onPluginNavItemClicked)
+		unsubscribe('cospend:plugin-create-project-action', this.onPluginCreateProjectAction)
+		unsubscribe('cospend:plugin-project-action', this.onPluginProjectAction)
+		unsubscribe('cospend:plugin-member-action', this.onPluginMemberAction)
+		unsubscribe('cospend:plugin-bill-action', this.onPluginBillAction)
+		unsubscribe('cospend:plugin-billlist-action', this.onPluginBillListAction)
+		// plugin system: plugin-only action events
+		unsubscribe('cospend:close-plugin-view', this.onPluginCloseView)
+		unsubscribe('cospend:show-plugin-details', this.onPluginShowDetails)
+		unsubscribe('cospend:refresh-project', this.onPluginRefreshProject)
+		// plugin system: action events shared with Cospend's own UI
+		// (no double unsubscribe for the events subscribed above,
+		// see the comment in mounted())
+		unsubscribe('cospend:create-bill', this.onCreateBill)
+		unsubscribe('cospend:save-member', this.onSaveMember)
+		unsubscribe('cospend:save-bill', this.onSaveBill)
+		unsubscribe('cospend:delete-member', this.onDeleteMember)
 	},
 	methods: {
-		getAppRootUrl() {
-			return generateUrl('/apps/cospend/')
+		// ===== plugin system =====
+		/**
+		 * Report a plugin view activation/deactivation on the event bus.
+		 *
+		 * @param {object} view the affected plugin view
+		 * @param {boolean} active whether the view became active or was closed
+		 */
+		emitViewActive(view, active) {
+			emit('cospend:app-view-changed', {
+				pluginId: view.pluginId,
+				entryPointId: view.entryPointId,
+				projectId: view.projectId,
+				active,
+			})
 		},
+		activatePluginView(view) {
+			this.pluginListVisible = false
+			const previousModal = this.pluginModalView
+			const previousView = this.mode === 'plugin' ? this.pluginView : null
+			if (view.display === 'modal') {
+				this.pluginModalView = view
+			} else {
+				this.pluginModalView = null
+				this.pluginView = view
+				if (this.mode !== 'plugin') {
+					this.mode = 'plugin'
+				}
+			}
+			// a replaced view is closed before the new one is announced as active;
+			// re-activating the same entry point only re-announces it as active
+			if (previousView && view.display !== 'modal'
+				&& (previousView.pluginId !== view.pluginId || previousView.entryPointId !== view.entryPointId)) {
+				this.emitViewActive(previousView, false)
+			}
+			if (previousModal && (view.display !== 'modal'
+				|| previousModal.pluginId !== view.pluginId || previousModal.entryPointId !== view.entryPointId)) {
+				this.emitViewActive(previousModal, false)
+			}
+			this.emitViewActive(view, true)
+		},
+		closePluginModal() {
+			const view = this.pluginModalView
+			this.pluginModalView = null
+			if (view) {
+				this.emitViewActive(view, false)
+			}
+		},
+		selectPluginTargetProject(projectId) {
+			if (projectId && this.currentProjectId !== projectId && this.projects[projectId]) {
+				this.selectProject(projectId, true, true)
+			}
+		},
+		onPluginNavItemClicked({ pluginId, entryPointId }) {
+			const found = findEntryPoint(pluginId, 'navItem', entryPointId)
+			if (!found) {
+				return
+			}
+			// app-level views are not tied to a project: deselect the current one
+			if (this.cospend.currentProjectId) {
+				this.deselectProject()
+			}
+			this.activatePluginView({
+				pluginId,
+				type: 'navItem',
+				entryPointId,
+				view: found.ep.view,
+				listView: found.ep.listView,
+				display: 'content',
+				projectId: null,
+				memberId: null,
+				billId: null,
+			})
+		},
+		onPluginCreateProjectAction({ pluginId, entryPointId }) {
+			const found = findEntryPoint(pluginId, 'createProjectAction', entryPointId)
+			if (!found) {
+				return
+			}
+			// app-level views are not tied to a project: deselect the current one
+			if (this.cospend.currentProjectId) {
+				this.deselectProject()
+			}
+			this.activatePluginView({
+				pluginId,
+				type: 'createProjectAction',
+				entryPointId,
+				view: found.ep.view,
+				listView: found.ep.listView,
+				display: found.ep.display,
+				projectId: null,
+				memberId: null,
+				billId: null,
+			})
+		},
+		onPluginProjectAction({ pluginId, entryPointId, projectId }) {
+			const found = findEntryPoint(pluginId, 'projectAction', entryPointId)
+			if (!found) {
+				return
+			}
+			this.selectPluginTargetProject(projectId)
+			this.activatePluginView({
+				pluginId,
+				type: 'projectAction',
+				entryPointId,
+				view: found.ep.view,
+				listView: found.ep.listView,
+				display: found.ep.display,
+				projectId,
+				memberId: null,
+				billId: null,
+			})
+		},
+		onPluginMemberAction({ pluginId, entryPointId, projectId, memberId }) {
+			const found = findEntryPoint(pluginId, 'memberAction', entryPointId)
+			if (!found) {
+				return
+			}
+			this.selectPluginTargetProject(projectId)
+			this.activatePluginView({
+				pluginId,
+				type: 'memberAction',
+				entryPointId,
+				view: found.ep.view,
+				listView: found.ep.listView,
+				display: found.ep.display,
+				projectId,
+				memberId,
+				billId: null,
+			})
+		},
+		onPluginBillAction({ pluginId, entryPointId, projectId, billId }) {
+			const found = findEntryPoint(pluginId, 'billAction', entryPointId)
+			if (!found) {
+				return
+			}
+			this.selectPluginTargetProject(projectId)
+			this.activatePluginView({
+				pluginId,
+				type: 'billAction',
+				entryPointId,
+				view: found.ep.view,
+				listView: found.ep.listView,
+				display: found.ep.display,
+				projectId,
+				memberId: null,
+				billId,
+			})
+		},
+		onPluginBillListAction({ pluginId, entryPointId, projectId }) {
+			const found = findEntryPoint(pluginId, 'billListAction', entryPointId)
+			if (!found) {
+				return
+			}
+			this.selectPluginTargetProject(projectId)
+			this.activatePluginView({
+				pluginId,
+				type: 'billListAction',
+				entryPointId,
+				view: found.ep.view,
+				listView: found.ep.listView,
+				display: found.ep.display,
+				projectId,
+				memberId: null,
+				billId: null,
+			})
+		},
+		onPluginCloseView({ pluginId, entryPointId }) {
+			if (this.pluginModalView?.pluginId === pluginId
+				&& (entryPointId === undefined || this.pluginModalView.entryPointId === entryPointId)) {
+				this.closePluginModal()
+				return
+			}
+			if (this.mode === 'plugin'
+				&& this.pluginView?.pluginId === pluginId
+				&& (entryPointId === undefined || this.pluginView.entryPointId === entryPointId)) {
+				// leaving the plugin mode makes the mode watcher close the view
+				this.mode = 'normal'
+			}
+		},
+		onPluginShowDetails({ pluginId, entryPointId }) {
+			if (this.mode === 'plugin'
+				&& this.pluginView?.pluginId === pluginId
+				&& (entryPointId === undefined || this.pluginView.entryPointId === entryPointId)) {
+				// on mobile, switch back from the plugin's list pane to its main view
+				this.pluginListVisible = false
+			}
+		},
+		onPluginRefreshProject({ projectId, includeBills = false, onDone }) {
+			if (!projectId) {
+				return
+			}
+			if (!this.isKnownProject(projectId)) {
+				this.notifyUnknownProject(onDone ?? null, projectId)
+				return
+			}
+			if (includeBills && projectId === this.cospend.currentProjectId) {
+				// getBills also refreshes project info, and respects the current
+				// member/category/payment-mode/search filters and trashbin mode
+				this.getBills(projectId, null, false, this.trashbinEnabled)
+			} else {
+				this.updateProjectInfo(projectId)
+			}
+			this.notifyActionDone(onDone, { ok: true, projectId }, null, null)
+		},
+		/**
+		 * Report the outcome of an action event.
+		 * When the payload carries an `onDone` callback, the result is delivered to it
+		 * and no toast is shown: the emitting plugin owns the feedback. Otherwise the
+		 * outcome falls back to the classic success/error toast.
+		 *
+		 * @param {?(result: object) => void} onDone the `onDone` callback of the payload, if any
+		 * @param {object} result `{ ok, projectId?, ... , error?, status? }`
+		 * @param {?string} successText toast shown on success when there is no callback
+		 * @param {?string} failureText toast shown on failure when there is no callback
+		 */
+		notifyActionDone(onDone, result, successText, failureText) {
+			if (typeof onDone === 'function') {
+				onDone(result)
+				return
+			}
+			if (result.ok) {
+				if (successText) {
+					showSuccess(successText)
+				}
+			} else if (failureText) {
+				showError(failureText)
+			}
+		},
+		/**
+		 * Report an unknown-project failure of an action event.
+		 *
+		 * @param {?(result: object) => void} onDone the `onDone` callback of the payload, if any
+		 * @param {?string} projectId the target project id, when the event has one
+		 */
+		notifyUnknownProject(onDone, projectId) {
+			const error = t('cospend', 'Unknown project: {id}', { id: projectId })
+			this.notifyActionDone(onDone, { ok: false, projectId, error }, null, error)
+		},
+		/**
+		 * Warn about the plugin-provided fields that are not part of the event
+		 * contract and will be dropped instead of polluting the app state.
+		 * The `id` key is always tolerated: it targets the object to act on and
+		 * is never applied to the state fields.
+		 *
+		 * @param {object} object plugin-provided object
+		 * @param {string[]} fields the allowed keys
+		 * @param {string} event the action event name, for the warning message
+		 */
+		warnDroppedFields(object, fields, event) {
+			if (!object || typeof object !== 'object') {
+				return
+			}
+			const dropped = Object.keys(object).filter((key) => key !== 'id' && !fields.includes(key))
+			if (dropped.length > 0) {
+				console.warn(`[cospend] ${event}: ignoring unsupported field(s) ${dropped.join(', ')}`)
+			}
+		},
+		onCreateBill({ projectId, bill, onDone }) {
+			if (!this.isKnownProject(projectId)) {
+				this.notifyUnknownProject(onDone, projectId)
+				return
+			}
+			if (!bill || typeof bill !== 'object') {
+				this.notifyActionDone(onDone, { ok: false, projectId, error: t('cospend', 'Invalid bill object') }, null, t('cospend', 'Invalid bill object'))
+				return
+			}
+			this.warnDroppedFields(bill, EDITABLE_BILL_FIELDS, 'cospend:create-bill')
+			const billData = pickFields(bill, EDITABLE_BILL_FIELDS)
+			const req = {
+				what: billData.what ?? '',
+				comment: billData.comment ?? '',
+				timestamp: billData.timestamp ?? moment().unix(),
+				payer: billData.payer_id,
+				payedFor: (Array.isArray(billData.owerIds) ? billData.owerIds : []).join(','),
+				amount: billData.amount ?? 0,
+				repeat: billData.repeat ?? 'n',
+				repeatAllActive: billData.repeatallactive ? 1 : 0,
+				repeatUntil: billData.repeatuntil ?? null,
+				repeatFreq: billData.repeatfreq ? parseInt(billData.repeatfreq) : 1,
+				paymentModeId: billData.paymentmodeid ?? 0,
+				categoryId: billData.categoryid ?? 0,
+			}
+			network.createBill(projectId, req).then((response) => {
+				const billId = response.data.ocs.data
+				const createdBill = {
+					...billData,
+					id: billId,
+					what: req.what,
+					comment: req.comment,
+					timestamp: req.timestamp,
+					payer_id: req.payer,
+					owerIds: Array.isArray(billData.owerIds) ? billData.owerIds : [],
+					amount: req.amount,
+					repeat: req.repeat,
+					repeatallactive: req.repeatAllActive,
+					repeatuntil: req.repeatUntil,
+					repeatfreq: req.repeatFreq,
+					paymentmodeid: req.paymentModeId,
+					categoryid: req.categoryId,
+				}
+				this.addBillToState(projectId, createdBill)
+				this.updateProjectInfo(projectId)
+				this.notifyActionDone(onDone, { ok: true, projectId, billId }, t('cospend', 'Bill created'), null)
+			}).catch((error) => {
+				console.error(error)
+				const message = getErrorMessage(error)
+				this.notifyActionDone(
+					onDone,
+					{ ok: false, projectId, error: message, status: error.response?.status ?? null },
+					null,
+					t('cospend', 'Failed to create bill') + ': ' + message,
+				)
+			})
+		},
+		onSaveMember({ projectId, member, onDone }) {
+			if (!this.isKnownProject(projectId)) {
+				this.notifyUnknownProject(onDone, projectId)
+				return
+			}
+			if (!member || typeof member !== 'object') {
+				this.notifyActionDone(onDone, { ok: false, projectId, error: t('cospend', 'Invalid member object') }, null, t('cospend', 'Invalid member object'))
+				return
+			}
+			const members = this.members[projectId] ?? {}
+			if (member.id && members[member.id]) {
+				this.warnDroppedFields(member, EDITABLE_MEMBER_FIELDS, 'cospend:save-member')
+				this.saveMember(projectId, member.id, pickFields(member, EDITABLE_MEMBER_FIELDS), onDone)
+			} else {
+				this.createMember(projectId, member.name, member.userid ?? null, onDone)
+			}
+		},
+		onSaveBill({ projectId, bill, onDone }) {
+			if (!this.isKnownProject(projectId)) {
+				this.notifyUnknownProject(onDone, projectId)
+				return
+			}
+			if (!bill || typeof bill !== 'object') {
+				this.notifyActionDone(onDone, { ok: false, projectId, error: t('cospend', 'Invalid bill object') }, null, t('cospend', 'Invalid bill object'))
+				return
+			}
+			const existing = this.findBill(projectId, bill.id)
+			if (!existing) {
+				const error = t('cospend', 'Bill {id} not found in the displayed bill list', { id: bill.id })
+				this.notifyActionDone(onDone, { ok: false, projectId, error }, null, error)
+				return
+			}
+			this.warnDroppedFields(bill, EDITABLE_BILL_FIELDS, 'cospend:save-bill')
+			const changes = pickFields(bill, EDITABLE_BILL_FIELDS)
+			// a non-array owerIds would crash applyBillChanges()/editBill()
+			if ('owerIds' in changes && !Array.isArray(changes.owerIds)) {
+				delete changes.owerIds
+			}
+			const merged = { ...existing, ...changes }
+			network.editBill(projectId, merged).then(() => {
+				this.applyBillChanges(projectId, existing, merged)
+				this.notifyActionDone(onDone, { ok: true, projectId, billId: bill.id }, t('cospend', 'Bill saved'), null)
+			}).catch((error) => {
+				console.error(error)
+				const message = getErrorMessage(error)
+				this.notifyActionDone(
+					onDone,
+					{ ok: false, projectId, error: message, status: error.response?.status ?? null },
+					null,
+					t('cospend', 'Failed to save bill') + ': ' + message,
+				)
+			})
+		},
+		onDeleteMember({ projectId, memberId, onDone }) {
+			if (!this.isKnownProject(projectId)) {
+				this.notifyUnknownProject(onDone, projectId)
+				return
+			}
+			const member = this.members[projectId]?.[memberId]
+			if (!member) {
+				this.notifyActionDone(onDone, { ok: false, projectId, error: t('cospend', 'Unknown member') }, null, t('cospend', 'Unknown member'))
+				return
+			}
+			// member deletion in Cospend is a deactivation, idempotent by design
+			member.activated = false
+			this.onMemberEdited({ projectId, memberId }, onDone, t('cospend', 'Member deactivated'))
+		},
+		// ===== end plugin system =====
 		getProjectUrl(projectId) {
 			return generateUrl('/apps/cospend/p/{projectId}', { projectId })
 		},
@@ -451,30 +929,12 @@ export default {
 				billId,
 			})
 		},
-		getCrossProjectBalancesUrl() {
-			return generateUrl('/apps/cospend/cross-project')
-		},
-		getCrossProjectSettlementUrl(personKey) {
-			return generateUrl('/apps/cospend/cross-project/settle') + '/' + personKey
-		},
 		pushUrl(url) {
 			if (this.cospend.pageIsPublic || window.location.pathname === url) {
 				return
 			}
 			window.history.pushState(null, null, url)
-		},
-		getCrossProjectPersonKey(person) {
-			if (person?.personKey) {
-				return person.personKey
-			}
-			if (person?.member?.userid) {
-				return `user=${person.member.userid}`
-			}
-			return `name=${(person?.member?.name || '').trim().toLowerCase().replace(/\s+/g, '-')}`
-		},
-		findCrossProjectPersonByKey(personKey) {
-			const personBalances = this.$refs.crossProjectBalanceView?.balanceData?.personBalances || []
-			return personBalances.find((person) => this.getCrossProjectPersonKey(person) === personKey) || null
+			this.routedPathname = window.location.pathname
 		},
 		parseCurrentRoute(pathname = window.location.pathname) {
 			const cospendMatch = pathname.match(/\/apps\/cospend(?<suffix>\/.*)?$/)
@@ -485,17 +945,6 @@ export default {
 			const suffix = cospendMatch.groups?.suffix || '/'
 			if (suffix === '/' || suffix === '') {
 				return { type: 'root' }
-			}
-
-			const crossProjectMatch = suffix.match(/^\/cross-project(?:\/settle\/(.+))?$/)
-			if (crossProjectMatch) {
-				if (crossProjectMatch[1]) {
-					return {
-						type: 'cross-project-settlement',
-						personKey: decodeURIComponent(crossProjectMatch[1]),
-					}
-				}
-				return { type: 'cross-project-balances' }
 			}
 
 			const projectMatch = suffix.match(/^\/p\/([^/]+)(?:\/b\/(\d+))?$/)
@@ -509,76 +958,16 @@ export default {
 
 			return { type: 'root' }
 		},
-		async openCrossProjectBalances(pushState = false, settlementPersonKey = null) {
-			this.currentBill = null
-			this.currentSettlementPerson = null
-			this.selectedMemberId = null
-			this.cospend.currentProjectId = null
-			this.pendingSettlementPersonKey = settlementPersonKey
-			this.pendingSettlementPushState = pushState
-			this.mode = 'cross-project-balances'
-			// Push balances URL immediately when navigating (no settlement to restore)
-			if (pushState && !settlementPersonKey) {
-				this.pushUrl(this.getCrossProjectBalancesUrl())
-				this.pendingSettlementPushState = false
-			}
-			await this.$nextTick()
-			if (this.$refs.crossProjectBalanceView) {
-				// Component already mounted (mode unchanged); reload balances to trigger onBalancesLoaded
-				await this.$refs.crossProjectBalanceView.loadBalances()
-			}
-			// If component just mounted, its mounted() hook calls loadBalances() which emits balances-loaded
-		},
-		onBalancesLoaded() {
-			if (this.pendingSettlementPersonKey) {
-				const personKey = this.pendingSettlementPersonKey
-				const pushState = this.pendingSettlementPushState
-				this.pendingSettlementPersonKey = null
-				this.pendingSettlementPushState = false
-				const person = this.findCrossProjectPersonByKey(personKey)
-				if (person) {
-					this.onSettlementPersonSelected(person, pushState)
-				}
-			}
-		},
-		async onShowCrossProjectBalances() {
-			await this.openCrossProjectBalances(true)
-		},
-		onCloseCrossProjectBalances(pushState = true) {
-			this.currentSettlementPerson = null
-			this.mode = 'normal'
-			if (pushState) {
-				this.pushUrl(this.getAppRootUrl())
-			}
-		},
-		onSettlementPersonSelected(payload, pushState = true) {
-			this.currentSettlementPerson = payload
-			if (pushState) {
-				this.pushUrl(this.getCrossProjectSettlementUrl(this.getCrossProjectPersonKey(payload)))
-			}
-		},
-		onCancelSettlement(pushState = true) {
-			this.currentSettlementPerson = null
-			if (pushState) {
-				this.pushUrl(this.getCrossProjectBalancesUrl())
-			}
-		},
-		onSettlementCreated(affectedProjectIds = []) {
-			this.currentSettlementPerson = null
-			this.$refs.crossProjectBalanceView?.loadBalances()
-			const projectIdsToRefresh = Array.isArray(affectedProjectIds) && affectedProjectIds.length > 0
-				? affectedProjectIds
-				: Object.keys(this.projects)
-			projectIdsToRefresh
-				.filter((projectId) => this.projects[projectId] && this.members[projectId])
-				.forEach((projectId) => {
-					this.updateProjectInfo(projectId)
-				})
-		},
-		async onPopState() {
+		onPopState() {
 			if (this.cospend.pageIsPublic) {
 				return
 			}
+			// navigation items link to "#", so every click on one (plugin nav items included)
+			// fires popstate; re-routing then would undo whatever the click just opened
+			if (window.location.pathname === this.routedPathname) {
+				return
+			}
+			this.routedPathname = window.location.pathname
 
 			const route = this.parseCurrentRoute()
 			if (!route) {
@@ -586,12 +975,6 @@ export default {
 			}
 
 			switch (route.type) {
-				case 'cross-project-balances':
-					await this.openCrossProjectBalances(false)
-					break
-				case 'cross-project-settlement':
-					await this.openCrossProjectBalances(false, route.personKey)
-					break
 				case 'project':
 					if (route.projectId in this.projects) {
 						this.selectProject(route.projectId, false, false)
@@ -605,28 +988,10 @@ export default {
 					break
 				case 'root':
 				default:
-					this.currentSettlementPerson = null
 					this.currentBill = null
 					this.mode = 'normal'
 					this.cospend.currentProjectId = null
 			}
-		},
-		async restoreInitialRouteState() {
-			if (this.cospend.pageIsPublic) {
-				return false
-			}
-
-			if (this.cospend.restoredCrossProjectMode === 'settlement' && this.cospend.restoredCrossProjectPersonKey) {
-				await this.openCrossProjectBalances(false, this.cospend.restoredCrossProjectPersonKey)
-				return true
-			}
-
-			if (this.cospend.restoredCrossProjectMode === 'balances') {
-				await this.openCrossProjectBalances(false)
-				return true
-			}
-
-			return false
 		},
 		removeUnreachableProject(invitationId) {
 			const index = this.unreachableFederatedProject.findIndex(i => i.id === invitationId)
@@ -643,6 +1008,7 @@ export default {
 		onResetFilters() {
 			this.selectedCategoryFilter = null
 			this.selectedPaymentModeFilter = null
+			this.selectedMemberFilter = null
 			this.onFilterChange()
 		},
 		onSetCategoryFilter(catId) {
@@ -656,6 +1022,10 @@ export default {
 		onReloadBills() {
 			// bills were changed server-side (e.g. retroactive auto-categorisation)
 			this.getBills(this.cospend.currentProjectId, this.currentBill?.id, false, this.trashbinEnabled)
+		},
+		onSetMemberFilter(memberId) {
+			this.selectedMemberFilter = memberId
+			this.onFilterChange()
 		},
 		onFilterChange() {
 			// deselect current bill
@@ -734,10 +1104,49 @@ export default {
 				this.billLists[this.cospend.currentProjectId].splice(i0, 1)
 			}
 		},
+		isKnownProject(projectId) {
+			return !!projectId && this.projects[projectId] !== undefined
+		},
+		findBill(projectId, billId) {
+			return this.bills[projectId]?.[billId]
+				?? (this.billLists[projectId] ?? []).find((b) => b.id === billId)
+				?? null
+		},
+		addBillToState(projectId, bill) {
+			if (this.bills[projectId]) {
+				this.bills[projectId][bill.id] = bill
+			}
+			if (this.billLists[projectId]) {
+				this.billLists[projectId].unshift(bill)
+			}
+			if (this.projects[projectId]) {
+				this.projects[projectId].nb_bills++
+			}
+		},
+		removeBillFromState(projectId, billId) {
+			const billList = this.billLists[projectId]
+			const index = billList?.findIndex((b) => b.id === billId) ?? -1
+			if (index !== -1) {
+				billList.splice(index, 1)
+			}
+			if (this.bills[projectId]) {
+				delete this.bills[projectId][billId]
+			}
+			if (this.currentBill?.id === billId) {
+				this.currentBill = null
+			}
+			this.updateProjectInfo(projectId)
+		},
+		applyBillChanges(projectId, existing, changes, updateProjectInfo = true) {
+			Object.assign(existing, changes)
+			// this avoids having both bill objects sharing the same owerIds array (pseudo deep copy)
+			existing.owerIds = [...(changes.owerIds ?? existing.owerIds)]
+			if (updateProjectInfo) {
+				this.updateProjectInfo(projectId)
+			}
+		},
 		onBillCreated(bill, select, mode) {
-			this.bills[this.cospend.currentProjectId][bill.id] = bill
-			this.billLists[this.cospend.currentProjectId].unshift(bill)
-			this.currentProject.nb_bills++
+			this.addBillToState(this.cospend.currentProjectId, bill)
 			this.cleanupBills()
 			if (select) {
 				this.currentBill = bill
@@ -778,12 +1187,7 @@ export default {
 			this.onNewBillClicked(bill)
 		},
 		onBillSaved(bill, changedBill, updateProjectInfo = true) {
-			Object.assign(bill, changedBill)
-			// this avoids having both bill object sharing the same owerIds array (pseudo deep copy)
-			bill.owerIds = [...changedBill.owerIds]
-			if (updateProjectInfo) {
-				this.updateProjectInfo(this.cospend.currentProjectId)
-			}
+			this.applyBillChanges(this.cospend.currentProjectId, bill, changedBill, updateProjectInfo)
 		},
 		onCustomBillsCreated() {
 			this.currentBill = null
@@ -796,20 +1200,36 @@ export default {
 		onResetSelection() {
 			this.currentBill = null
 		},
-		onDeleteBill(bill) {
-			if (bill.id === 0) {
-				this.onBillDeleted(bill)
-			} else {
-				network.deleteBill(this.cospend.currentProjectId, bill).then((response) => {
-					this.onBillDeleted(bill)
-					showSuccess(t('cospend', 'Bill deleted'))
-				}).catch((error) => {
-					showError(
-						t('cospend', 'Failed to delete bill')
-						+ ': ' + (error.response?.data?.ocs?.meta?.message || error.response?.data?.ocs?.data?.message || error.response?.request?.responseText),
-					)
-				})
+		onDeleteBill({ projectId, billId, onDone }) {
+			if (!this.isKnownProject(projectId)) {
+				this.notifyUnknownProject(onDone, projectId)
+				return
 			}
+			const bill = this.findBill(projectId, billId)
+			if (!bill) {
+				const error = t('cospend', 'Bill {id} not found in the displayed bill list', { id: billId })
+				this.notifyActionDone(onDone, { ok: false, projectId, error }, null, error)
+				return
+			}
+			if (bill.id === 0) {
+				// unsaved bill: just remove it from the state
+				this.removeBillFromState(projectId, billId)
+				this.notifyActionDone(onDone, { ok: true, projectId, billId }, null, null)
+				return
+			}
+			network.deleteBill(projectId, bill).then(() => {
+				this.removeBillFromState(projectId, billId)
+				this.notifyActionDone(onDone, { ok: true, projectId, billId }, t('cospend', 'Bill deleted'), null)
+			}).catch((error) => {
+				console.error(error)
+				const message = getErrorMessage(error)
+				this.notifyActionDone(
+					onDone,
+					{ ok: false, projectId, error: message, status: error.response?.status ?? null },
+					null,
+					t('cospend', 'Failed to delete bill') + ': ' + message,
+				)
+			})
 		},
 		onBillsDeleted(billIds) {
 			const billList = this.billLists[this.cospend.currentProjectId]
@@ -819,30 +1239,28 @@ export default {
 			})
 			this.updateProjectInfo(this.cospend.currentProjectId)
 		},
-		onBillDeleted(bill) {
-			const billList = this.billLists[this.cospend.currentProjectId]
-			const billIndex = billList.findIndex(b => bill.id === b.id)
-			if (billIndex !== -1) {
-				billList.splice(billIndex, 1)
+		onRestoreBill({ projectId, billId, onDone }) {
+			if (!this.isKnownProject(projectId)) {
+				this.notifyUnknownProject(onDone, projectId)
+				return
 			}
-			if (bill.id === this.selectedBillId) {
-				this.currentBill = null
+			const bill = this.findBill(projectId, billId)
+			if (!bill) {
+				const error = t('cospend', 'Bill {id} not found in the displayed bill list', { id: billId })
+				this.notifyActionDone(onDone, { ok: false, projectId, error }, null, error)
+				return
 			}
-			this.updateProjectInfo(this.cospend.currentProjectId)
-		},
-		onRestoreBill(bill) {
-			network.restoreBill(this.cospend.currentProjectId, bill).then((response) => {
-				showSuccess(t('cospend', 'Bill restored'))
-				const billList = this.billLists[this.cospend.currentProjectId]
-				billList.splice(billList.indexOf(bill), 1)
-				if (bill.id === this.selectedBillId) {
-					this.currentBill = null
-				}
-				this.updateProjectInfo(this.cospend.currentProjectId)
+			network.restoreBill(projectId, bill).then(() => {
+				this.removeBillFromState(projectId, billId)
+				this.notifyActionDone(onDone, { ok: true, projectId, billId }, t('cospend', 'Bill restored'), null)
 			}).catch((error) => {
-				showError(
-					t('cospend', 'Failed to restore bill')
-					+ ': ' + (error.response?.data?.ocs?.meta?.message || error.response?.data?.ocs?.data?.message || error.response?.request?.responseText),
+				console.error(error)
+				const message = getErrorMessage(error)
+				this.notifyActionDone(
+					onDone,
+					{ ok: false, projectId, error: message, status: error.response?.status ?? null },
+					null,
+					t('cospend', 'Failed to restore bill') + ': ' + message,
 				)
 			})
 		},
@@ -858,11 +1276,15 @@ export default {
 			}).catch((error) => {
 				showError(
 					t('cospend', 'Failed to delete bills')
-					+ ': ' + (error.response?.data?.ocs?.meta?.message || error.response?.data?.ocs?.data?.message || error.response?.request?.responseText),
+					+ ': ' + getErrorMessage(error),
 				)
 			})
 		},
-		onProjectClicked(projectId) {
+		onProjectClicked({ projectId }) {
+			if (!this.isKnownProject(projectId)) {
+				showError(t('cospend', 'Unknown project: {id}', { id: projectId }))
+				return
+			}
 			if (this.cospend.currentProjectId !== projectId) {
 				this.trashbinEnabled = false
 				this.selectProject(projectId, true, true)
@@ -874,6 +1296,9 @@ export default {
 				// we load bills from scratch to make sure we get the correct total number of bills
 				// and infinite scroll works fine
 				this.getBills(this.cospend.currentProjectId)
+			} else if (this.mode === 'plugin') {
+				// the project is already selected: leave any active plugin view
+				this.mode = 'normal'
 			}
 		},
 		onDeleteProject(projectId) {
@@ -957,10 +1382,10 @@ export default {
 		selectProject(projectId, save = true, pushState = false, restoreSelectedBill = false, getBills = true) {
 			this.mode = 'normal'
 			this.currentBill = null
-			this.currentSettlementPerson = null
 			this.selectedMemberId = null
 			this.selectedCategoryFilter = null
 			this.selectedPaymentModeFilter = null
+			this.selectedMemberFilter = null
 			if (restoreSelectedBill) {
 				this.getBills(projectId, this.cospend.restoredCurrentBillId, false, this.trashbinEnabled)
 			} else {
@@ -977,7 +1402,6 @@ export default {
 		deselectProject() {
 			this.mode = 'normal'
 			this.currentBill = null
-			this.currentSettlementPerson = null
 			this.cospend.currentProjectId = null
 		},
 		onAutoSettled(projectId) {
@@ -1127,14 +1551,10 @@ export default {
 		},
 		getProjects() {
 			this.projectsLoading = true
-			network.getLocalProjects().then(async (response) => {
+			network.getLocalProjects().then((response) => {
 				const responseData = response.data.ocs.data
 				if (!this.cospend.pageIsPublic) {
 					responseData.forEach(project => { this.addProject(project) })
-					if (await this.restoreInitialRouteState()) {
-						this.projectsLoading = false
-						return
-					}
 					if (this.cospend.restoredCurrentProjectId !== null && this.cospend.restoredCurrentProjectId in this.projects) {
 						this.selectProject(this.cospend.restoredCurrentProjectId, false, false, true)
 					}
@@ -1161,9 +1581,6 @@ export default {
 						console.debug('---------- FEDERATED PROJECT', response.data.ocs.data)
 						const project = response.data.ocs.data
 						this.addProject(project)
-						if (this.cospend.restoredCrossProjectMode !== null) {
-							return
-						}
 						if (this.cospend.restoredCurrentProjectId !== null && this.cospend.restoredCurrentProjectId === project.id) {
 							this.selectProject(this.cospend.restoredCurrentProjectId, false, false, true)
 						}
@@ -1187,10 +1604,11 @@ export default {
 			this.billsLoading = true
 			const catFilter = this.selectedCategoryFilter
 			const pmFilter = this.selectedPaymentModeFilter
+			const memberFilter = this.selectedMemberFilter
 			const searchTerm = this.filterQuery
 			return network.getBills(
 				projectId, 0, 50, this.selectedMemberId,
-				catFilter, pmFilter, selectBillId, searchTerm, deleted,
+				catFilter, pmFilter, selectBillId, searchTerm, deleted, memberFilter,
 			).then((response) => {
 				const responseData = response.data.ocs.data
 				this.updateProjectInfo(projectId).then(() => {
@@ -1216,7 +1634,7 @@ export default {
 			}).catch((error) => {
 				showError(
 					t('cospend', 'Failed to get bills')
-					+ ': ' + (error.response?.data?.ocs?.meta?.message || error.response?.data?.ocs?.data?.message || error.response?.request?.responseText),
+					+ ': ' + getErrorMessage(error),
 				)
 				console.error(error)
 			}).then(() => {
@@ -1226,10 +1644,11 @@ export default {
 		loadMoreBills(projectId, state, deleted = false) {
 			const catFilter = this.selectedCategoryFilter
 			const pmFilter = this.selectedPaymentModeFilter
+			const memberFilter = this.selectedMemberFilter
 			const searchTerm = this.filterQuery
 			network.getBills(
 				projectId, this.billLists[projectId].length, 20, this.selectedMemberId,
-				catFilter, pmFilter, null, searchTerm, deleted,
+				catFilter, pmFilter, null, searchTerm, deleted, memberFilter,
 			).then((response) => {
 				const responseData = response.data.ocs.data
 				// update number of filtered bills
@@ -1250,7 +1669,7 @@ export default {
 			}).catch((error) => {
 				showError(
 					t('cospend', 'Failed to get bills')
-					+ ': ' + (error.response?.data?.ocs?.meta?.message || error.response?.data?.ocs?.data?.message || error.response?.request?.responseText),
+					+ ': ' + getErrorMessage(error),
 				)
 			}).then(() => {
 			})
@@ -1265,11 +1684,9 @@ export default {
 				this.members[proj.id][member.id].color = rgbObjToHex(member.color).replace('#', '')
 			})
 
-			this.cospend.bills[proj.id] = {}
-			this.bills[proj.id] = this.cospend.bills[proj.id]
+			this.bills[proj.id] = {}
 
-			this.cospend.billLists[proj.id] = []
-			this.billLists[proj.id] = this.cospend.billLists[proj.id]
+			this.billLists[proj.id] = []
 
 			this.cospend.projects[proj.id] = proj
 			this.projects[proj.id] = proj
@@ -1278,24 +1695,28 @@ export default {
 			this.addProject(project)
 			this.selectProject(project.id, true, true)
 		},
-		onCreateProject(name) {
-			if (!name) {
-				showError(t('cospend', 'Invalid project name'))
-			} else {
-				const id = slugify(name)
-				this.createProject(name, id)
+		onCreateProject({ name, id, onDone }) {
+			if (!name || typeof name !== 'string') {
+				const error = t('cospend', 'Invalid project name')
+				this.notifyActionDone(onDone, { ok: false, error }, null, error)
+				return
 			}
+			this.createProject(name, (typeof id === 'string' && id !== '') ? id : slugify(name), onDone)
 		},
-		createProject(name, id) {
+		createProject(name, id, onDone = null) {
 			network.createProject(name, id).then((response) => {
 				this.$refs.billList?.toggleFilterMode(false, false)
 				this.addProject(response.data.ocs.data)
 				this.selectProject(response.data.ocs.data.id, true, true)
+				this.notifyActionDone(onDone, { ok: true, projectId: response.data.ocs.data.id }, t('cospend', 'Project created'), null)
 			}).catch((error) => {
 				console.error(error)
-				showError(
-					t('cospend', 'Failed to create project')
-					+ ': ' + (error.response?.data?.ocs?.data?.error || error.response?.data?.ocs?.data),
+				const message = getErrorMessage(error)
+				this.notifyActionDone(
+					onDone,
+					{ ok: false, error: message, status: error.response?.status ?? null },
+					null,
+					t('cospend', 'Failed to create project') + ': ' + message,
 				)
 			})
 		},
@@ -1328,13 +1749,24 @@ export default {
 			}).catch((error) => {
 				showError(
 					t('cospend', 'Failed to delete project')
-					+ ': ' + (error.response?.data?.ocs?.meta?.message || error.response?.data?.ocs?.data?.message || error.response?.request?.responseText),
+					+ ': ' + getErrorMessage(error),
 				)
 			})
 		},
-		archiveProject(projectId) {
-			this.projects[projectId].archived_ts = this.projects[projectId].archived_ts ? constants.PROJECT_ARCHIVED_TS_UNSET : constants.PROJECT_ARCHIVED_TS_NOW
-			this.editProject(projectId, null, true)
+		onArchiveProject({ projectId, onDone }) {
+			if (!this.isKnownProject(projectId)) {
+				this.notifyUnknownProject(onDone, projectId)
+				return
+			}
+			this.archiveProject(projectId, onDone)
+		},
+		archiveProject(projectId, onDone = null) {
+			// the server stores null for an unarchived project and a real
+			// timestamp when archived; 0 means "archive now" and -1 "unarchive"
+			// in the editProject request
+			const willBeArchived = !!this.projects[projectId].archived_ts
+			this.projects[projectId].archived_ts = willBeArchived ? constants.PROJECT_ARCHIVED_TS_UNSET : constants.PROJECT_ARCHIVED_TS_NOW
+			this.editProject(projectId, null, true, onDone)
 		},
 		updateProjectInfo(projectId) {
 			return network.getProjectInfo(projectId).then((response) => {
@@ -1344,6 +1776,20 @@ export default {
 				for (const memberid in responseData.balance) {
 					balance = responseData.balance[memberid]
 					this.members[projectId][memberid].balance = balance
+				}
+				// reconcile the members with the server truth (this also reverts
+				// the optimistic changes of a failed member save or project edit
+				// when called from their failure handlers)
+				for (const member of responseData.members ?? []) {
+					const stateMember = this.members[projectId]?.[member.id]
+					if (!stateMember) {
+						continue
+					}
+					stateMember.name = member.name
+					stateMember.weight = member.weight
+					stateMember.activated = !!member.activated
+					stateMember.userid = member.userid
+					stateMember.color = rgbObjToHex(member.color).replace('#', '')
 				}
 				this.updateProjectPrecision(projectId)
 
@@ -1357,7 +1803,7 @@ export default {
 			}).catch((error) => {
 				showError(
 					t('cospend', 'Failed to update balances')
-					+ ': ' + (error.response?.data?.ocs?.meta?.message || error.response?.data?.ocs?.data?.message || error.response?.request?.responseText),
+					+ ': ' + getErrorMessage(error),
 				)
 			})
 		},
@@ -1375,7 +1821,7 @@ export default {
 			} while (sum !== 0.0 && precision < this.cospend.maxPrecision)
 			this.projects[projectId].precision = precision
 		},
-		createMember(projectId, name, userid = null) {
+		createMember(projectId, name, userid = null, onDone = null) {
 			const isProjectFederated = this.projects[projectId].federated === true
 			// avoid adding local users as members in federated project, the user won't exist in the remote instance
 			const newMemberUserId = isProjectFederated ? null : userid
@@ -1385,15 +1831,24 @@ export default {
 				responseData.color = rgbObjToHex(responseData.color).replace('#', '')
 				this.members[projectId][responseData.id] = responseData
 				this.projects[projectId].members.unshift(responseData)
-				showSuccess(t('cospend', 'Created member {name}', { name }))
 				// add access to this user if it's not there already
 				if (responseData.userid) {
 					this.addParticipantAccess(projectId, responseData.id, responseData.userid)
 				}
+				this.notifyActionDone(
+					onDone,
+					{ ok: true, projectId, memberId: responseData.id },
+					t('cospend', 'Created member {name}', { name }),
+					null,
+				)
 			}).catch((error) => {
-				showError(
-					t('cospend', 'Failed to add member')
-					+ ': ' + (error.response?.data?.ocs?.meta?.message || error.response?.data?.ocs?.data?.message || error.response?.request?.responseText),
+				console.error(error)
+				const message = getErrorMessage(error)
+				this.notifyActionDone(
+					onDone,
+					{ ok: false, projectId, error: message, status: error.response?.status ?? null },
+					null,
+					t('cospend', 'Failed to add member') + ': ' + message,
 				)
 			})
 		},
@@ -1421,34 +1876,50 @@ export default {
 				}).catch((error) => {
 					showError(
 						t('cospend', 'Failed to add shared access')
-						+ ': ' + (error.response?.data?.ocs?.meta?.message || error.response?.data?.ocs?.data?.message || error.response?.request?.responseText),
+						+ ': ' + getErrorMessage(error),
 					)
 				})
 			}
 		},
 		deleteNewBill() {
 			const billList = this.billLists[this.cospend.currentProjectId]
-			const newBill = billList.find((bill) => {
+			const newBill = billList?.find((bill) => {
 				return bill.id === 0
 			})
 			if (newBill) {
-				this.onBillDeleted(newBill)
+				this.removeBillFromState(this.cospend.currentProjectId, newBill.id)
 			}
 		},
-		onMemberEdited({ projectId, memberId }) {
+		onMemberEdited({ projectId, memberId }, onDone = null, successText = null) {
+			this.saveMember(projectId, memberId, null, onDone, successText)
+		},
+		saveMember(projectId, memberId, changes = null, onDone = null, successText = null) {
 			this.deleteNewBill()
-			const member = this.members[projectId][memberId]
+			const member = this.members[projectId]?.[memberId]
+			if (!member) {
+				this.notifyActionDone(onDone, { ok: false, projectId, error: t('cospend', 'Unknown member') }, null, t('cospend', 'Unknown member'))
+				return
+			}
+			// apply the changes on the state member before saving (the API response does not carry them)
+			if (changes) {
+				Object.assign(member, changes)
+			}
 			network.editMember(projectId, member).then((response) => {
-				this.editMemberSuccess(projectId, memberId, response.data.ocs.data)
+				this.editMemberSuccess(projectId, memberId, response.data.ocs.data, onDone, successText)
 			}).catch((error) => {
 				console.error(error)
-				showError(
-					t('cospend', 'Failed to save member')
-					+ ': ' + (error.response?.data?.ocs?.meta?.message || error.response?.data?.ocs?.data?.message || error.response?.request?.responseText),
+				// the optimistic member changes never reached the server: restore them from it
+				this.updateProjectInfo(projectId)
+				const message = getErrorMessage(error)
+				this.notifyActionDone(
+					onDone,
+					{ ok: false, projectId, error: message, status: error.response?.status ?? null },
+					null,
+					t('cospend', 'Failed to save member') + ': ' + message,
 				)
 			})
 		},
-		editMemberSuccess(projectId, memberid, member) {
+		editMemberSuccess(projectId, memberid, member, onDone = null, successText = null) {
 			if (!member) {
 				// delete member
 				delete this.members[projectId][memberid]
@@ -1456,31 +1927,44 @@ export default {
 				if (i !== -1) {
 					this.projects[projectId].members.splice(i, 1)
 				}
-				showSuccess(t('cospend', 'Member deleted'))
+				this.notifyActionDone(onDone, { ok: true, projectId, memberId: memberid }, t('cospend', 'Member deleted'), null)
 			} else {
-				showSuccess(t('cospend', 'Member saved'))
-				this.updateProjectInfo(this.cospend.currentProjectId)
+				this.updateProjectInfo(projectId)
 				// add access to this user if it's not there already
 				if (member.userid) {
 					this.addParticipantAccess(projectId, memberid, member.userid)
 				}
+				this.notifyActionDone(onDone, { ok: true, projectId, memberId: memberid }, successText ?? t('cospend', 'Member saved'), null)
 			}
 		},
-		editProject(projectId, password = null, deselectProject = false) {
+		editProject(projectId, password = null, deselectProject = false, onDone = null) {
 			const project = this.projects[projectId]
 			network.editProject(project, password).then((response) => {
 				if (password && this.cospend.pageIsPublic) {
 					this.cospend.password = password
 				}
 				this.updateProjectInfo(projectId).then(() => {
-					showSuccess(t('cospend', 'Project saved'))
+					this.notifyActionDone(
+						onDone,
+						{ ok: true, projectId, archived: !!this.projects[projectId].archived_ts },
+						t('cospend', 'Project saved'),
+						null,
+					)
 					if (deselectProject) {
 						this.deselectProject()
 					}
 				})
 			}).catch((error) => {
-				showError(t('cospend', 'Failed to edit project'))
 				console.error(error)
+				// the optimistic changes never reached the server: restore them from it
+				// (this re-assigns archived_ts, reverting the archive toggle)
+				this.updateProjectInfo(projectId)
+				this.notifyActionDone(
+					onDone,
+					{ ok: false, projectId, error: getErrorMessage(error), status: error.response?.status ?? null },
+					null,
+					t('cospend', 'Failed to edit project'),
+				)
 			})
 		},
 		onCategoryDeleted(catid) {
@@ -1501,23 +1985,12 @@ export default {
 				}
 			}
 		},
-		showList(showDetails) {
-			// In cross-project mode, details visibility is controlled by
-			// currentSettlementPerson. The mobile back button is the only thing
-			// that emits false, and it means "back to the balances list".
-			if (this.mode === 'cross-project-balances') {
-				if (showDetails === false && this.currentSettlementPerson !== null) {
-					this.onCancelSettlement()
-				}
-				return
-			}
-
-			// NcAppContent can emit both opening and closing transitions.
-			if (showDetails === true) {
-				return
-			}
-
+		showList() {
 			this.currentBill = null
+			if (this.mode === 'plugin' && this.pluginListView) {
+				this.pluginListVisible = true
+				return
+			}
 			this.mode = 'edition'
 		},
 	},
@@ -1548,6 +2021,14 @@ export default {
 
 .iconButton {
 	padding: 0px;
+}
+
+.plugin-list-pane {
+	height: 100%;
+	box-sizing: border-box;
+	/* the navigation toggle button floats over the top-left corner of the list
+	   pane: reserve that zone so plugin content is never placed under it */
+	padding-top: calc(var(--app-navigation-padding) + var(--default-clickable-area));
 }
 </style>
 

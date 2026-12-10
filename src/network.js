@@ -61,6 +61,7 @@ export function getBills(
 	projectId, offset, limit,
 	payerId = null, categoryId = null, paymentModeId = null,
 	includeBillId = null, searchTerm = null, deleted = false,
+	memberId = null,
 ) {
 	const req = {
 		params: {
@@ -73,6 +74,7 @@ export function getBills(
 			includeBillId,
 			searchTerm,
 			deleted: deleted ? 1 : 0,
+			memberId,
 		},
 	}
 	const url = OCA.Cospend.state.pageIsPublic
@@ -715,16 +717,6 @@ export function importAutoCategoryMappings(projectId, sourceProjectId) {
 
 export function getRemoteAvatarUrl(cloudId) {
 	return generateOcsUrl('/apps/cospend/api/v1/remote/avatar/64?cloudId={cloudId}', { cloudId })
-}
-
-export function getCrossProjectBalances() {
-	const url = generateOcsUrl('/apps/cospend/api/v1/cross-project-balances')
-	return axios.get(url)
-}
-
-export function createCrossProjectSettlement(settlementData) {
-	const url = generateOcsUrl('/apps/cospend/api/v1/cross-project-settlement')
-	return axios.post(url, settlementData)
 }
 /**
  * @typedef {object} AutoCategoryMapping

@@ -4,6 +4,92 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/).
 Upstream releases follow [Semantic Versioning](http://semver.org/); fork releases use calendar versioning, `YYYY.M.N`, so that a fork build can never be confused with, or overwritten by, an upstream release of the same number.
 
+## 2026.12.0 – 2026-12-10 (fork release)
+
+Brings in upstream 4.4.0 to 4.6.1, and moves the cross-project balances out of the fork into an app of their own.
+
+### Removed
+
+- The cross-project balances view and settlement are no longer part of this fork. They now live in [Cospend cross-project balances](https://github.com/AkshayRao27/cospend_crossproject), a separate app on the Nextcloud app store that also works with stock Cospend, through the plugin system upstream added in 4.4.0. Install it to keep the view. Old bookmarks to `/apps/cospend/cross-project` open Cospend instead of failing
+- The app also fixes a bug the built-in view had: a full settlement with someone who owes you in one project while you owe them in another now clears both projects. The fork spread the net amount over the projects in one direction, which left all of them open
+
+### Changed
+
+- Synced with upstream 4.6.1 (see the entries from 4.4.0 on below). Among other things: a plugin system, a user date format setting, members with a weight of 0, comments up to 10000 characters, a member filter in the bill list, and several security fixes. Requires Nextcloud 35 or later
+- "Hide my balance" is now upstream's version of it ([PR #400](https://github.com/julien-nc/cospend-nc/pull/400), merged in 4.6.0)
+- Navigation items added by other apps appear directly under "My cumulated balance" instead of at the bottom of the navigation
+
+### Fixed
+
+- Clicking a navigation item added by another app opens its view. The fork's URL handling closed it again straight away
+
+## 4.6.1 – 2026-12-09
+
+### Changed
+
+- Fail on appstore and GitHub API errors in the release workflow @julien-nc
+
+### Fixed
+
+- Fix balances no longer summing to zero when a member was listed twice among a bill's owers (regression in 4.6.0): count the ower shares per row again, reject bill creation and edition requests listing the same member twice in `payed_for`, deduplicate the ower list when repeating bills and importing CSV projects, remove the duplicated bill ower rows left in existing databases with a chunked upgrade migration and stop the bill repetition cron from crashing on a bill that fails to be repeated (reported and analyzed by @AkshayRao27 [#432](https://github.com/julien-nc/cospend-nc/issues/432)) @julien-nc [#434](https://github.com/julien-nc/cospend-nc/pull/434)
+- Ignore bills referencing a deleted member when computing balances and statistics so they no longer emit an "Undefined array key" warning, create a phantom balance entry or a bogus settlement transaction towards the missing member @julien-nc [#434](https://github.com/julien-nc/cospend-nc/pull/434)
+
+## 4.6.0 – 2026-12-07
+
+### Added
+
+- Implement `ISignedCloudFederationProvider` so incoming federated share notifications are RFC 9421 verified with the sender origin resolved from the shared secret, making federated project invitations possible to accept again, and notify invitees when a federated project is deleted or a user removed so their local rows get cleaned up @julien-nc
+- Add a user date format setting applied to every displayed date and to date entry via `NcDateTimePicker`, so dates no longer follow a mix of the Nextcloud locale and the OS/browser locale @julien-nc [#430](https://github.com/julien-nc/cospend-nc/issues/430)
+- Support a member weight of 0, which lets you represent a shared bank account or cash pot: such a member consumes no share of the bills it is concerned by but is credited the whole amount when it is the payer, with user and README documentation about the recipe @julien-nc [#312](https://github.com/julien-nc/cospend-nc/issues/312) [#169](https://github.com/julien-nc/cospend-nc/issues/169) [#378](https://github.com/julien-nc/cospend-nc/issues/378)
+- Allow bill comments up to 10000 characters by switching the comment column to text and enforcing the limit server-side in create and edit, instead of cutting itemized comments at 300 @julien-nc [#409](https://github.com/julien-nc/cospend-nc/issues/409)
+- Add a member filter to the bill list filter block: it shows the bills the selected member paid or is among the owers of, applied server-side so it works with pagination on large bill lists @julien-nc [#411](https://github.com/julien-nc/cospend-nc/issues/411)
+- Add visible input labels to the bill list filter selects and document the bill list filters in the user documentation @julien-nc
+- Add a "Hide my balance" toggle in the settings which removes your balance row from the settlement view and hides your balance counter in the navigation sidebar, applying to member nav items without a page reload while keeping the existing "Show my cumulated balance" setting @AkshayRao27 @julien-nc [#400](https://github.com/julien-nc/cospend-nc/pull/400)
+
+### Changed
+
+- Describe every parameter (formats, units, accepted values) and every error response of the OCS API in the OpenAPI spec for the authenticated, public link and federation scopes, declare the bill list limit range and regenerate the specs; the OpenAPI CI workflow now runs on any openapi spec change and fails on any future endpoint lacking documentation @julien-nc
+- Update npm and composer dependencies and bump nextcloud/dialogs to 8.0.0 @julien-nc
+- Apply the lightened statistics table style to the settlement tables and the "Who paid for whom?" table headers @julien-nc
+- Document the federation internals, invite/accept/unshare flows and how to test federation in `docs/federation.md`, and explain how failed public API attempts trigger the brute force protection and how to unblock an IP with occ @julien-nc
+
+### Fixed
+
+- Make bill creation via the API work and surface the actual error reason in the OCS meta message instead of hiding it in the response data: document every bill field in the OpenAPI spec (required fields, date/timestamp formats and units, repeat values), accept an empty `repeat` value for non-repeating bills, normalize millisecond timestamps sent by JS clients, reject invalid dates with an explicit `YYYY-MM-DD` hint and add working curl examples to the developer documentation @julien-nc [#371](https://github.com/julien-nc/cospend-nc/issues/371)
+- Make the "Attach share link to personal file" button fit the bill form column on small screens: it is now aligned with the other input fields and its label can wrap @julien-nc [#284](https://github.com/julien-nc/cospend-nc/issues/284)
+- Fix Cospend autoincrement sequences that are below the max id (broken by migrations copying rows with explicit ids), making it impossible to create new categories, payment modes or bills on some databases; also fix the payment mode id migration reusing its query builder on PostgreSQL, restrict the autoincrement repair step to Cospend tables and make the federated duplicates cleanup match the unique indexes collation @julien-nc [#103](https://github.com/julien-nc/cospend-nc/issues/103) [#328](https://github.com/julien-nc/cospend-nc/issues/328)
+- Honor the "Only consider past bills to compute balances" admin setting in the project settlement and the statistics global balances, so all balances agree on whether future bills count (idea and report by @AkshayRao27 [#425](https://github.com/julien-nc/cospend-nc/issues/425))
+- Make public share link copy work on mobile browsers where the Clipboard API fails without transient user activation, falling back to `execCommand` and only showing the copied state when the write actually succeeded @julien-nc [#285](https://github.com/julien-nc/cospend-nc/issues/285)
+- Cap the comment field height so long comments scroll inside the field and prevent them from widening the bill form column @julien-nc [#349](https://github.com/julien-nc/cospend-nc/issues/349)
+- Compare share link passwords with `hash_equals()` in the public auth middleware and the public project page so response timing does not leak how many leading password characters are correct @julien-nc
+- Return HTTP 403 instead of 404 when bill deletion is forbidden on projects with deletion disabled, so clients no longer treat the bill as gone and delete it locally before the next sync brings it back @julien-nc [#246](https://github.com/julien-nc/cospend-nc/issues/246)
+- Do not hard-delete members still referenced by trashed bills (disable them instead), and include trashed bills in CSV exports, auto exports and user migration so project backups keep the trash state @julien-nc
+- Keep the member actions slot stable so the actions come back when the member access level changes at runtime, like for the plugin action slots @julien-nc
+- Cap the bill list limit in the controllers as a safety net in case the core dispatcher stops rejecting out-of-range values @julien-nc
+- Align the bill form icons with the select controls again after the NcSelect label rendering change @julien-nc
+- Handle a missing projectId parameter in the federation and permission middlewares without deprecation or TypeError @julien-nc
+- Harden federated project sharing and proxied calls: deduplicate federated invitations and enforce uniqueness with migrations and indexes, validate and normalize cloud IDs before creating federated shares, split federated project IDs on the last '@' only, honor `sharing.federation.allowSelfSignedCertificates`, add HTTP timeouts and validate the OCS envelope of proxied operations to surface remote errors instead of reporting success, fix the avatar proxy, stop crashing when sharing with a deleted project owner and remove the dead token check in `getLocalShareAndValidate()` @julien-nc
+
+## 4.4.0 – 2026-11-30
+
+### Added
+
+- Add a plugin system which lets other Nextcloud apps extend the Cospend UI with entry points (navigation items with an updatable counter badge, a "create a project" menu action, project, member and bill context menu actions, a project sidebar tab, an extra section in the bill edition form, a bill list header action and a settings section), rendered as lazily loaded web components and driven by a shared event bus with documented events, an `onDone` result callback and visibility contexts, along with extensive developer documentation and an extended demo plugin, plus fixes for the plugin interactions and the main UI (mobile layout, server error messages, member edition, bill value saving…) @julien-nc [#428](https://github.com/julien-nc/cospend-nc/pull/428)
+- Open the context menu when right-clicking a bill list item @julien-nc
+- Add a 'Total' column to the monthly statistics tables and most other stats tables, lighten the table style @julien-nc
+
+### Changed
+
+- Describe every endpoint parameter (formats, units, accepted values) and every error response in the OpenAPI spec, and drop the `--allow-missing-docs` flag of the spec generator so the OpenAPI CI workflow now enforces complete documentation @julien-nc
+- Update npm and composer dependencies, build with Vite 8 and drop the eslint and stylelint plugins from the build to make it much faster @julien-nc
+- Support Nextcloud 34 and use PHP 8.4 in most CI test matrices @julien-nc
+
+### Fixed
+
+- Throw UnknownNotificationException instead of the deprecated InvalidArgumentException in the notifier @julien-nc [#407](https://github.com/julien-nc/cospend-nc/issues/407)
+- Create auto export files as the owner of the project, add unit tests for auto export @julien-nc
+- Fix NcSelect label style @julien-nc
+
 ## 2026.10.1 – 2026-10-23 (fork release)
 
 Security release: brings in upstream 4.3.0, which stops Cospend from exposing share passwords and tightens access checks.

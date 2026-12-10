@@ -87,7 +87,6 @@
 						:model-value="selectedSortOrder"
 						:input-label="t('cospend', 'Projects order')"
 						:options="Object.values(sortOrderOptions)"
-						:no-wrap="true"
 						:clearable="false"
 						@update:model-value="sortOrder = $event.value ?? 'name'; onSortOrderChange()" />
 				</div>
@@ -95,73 +94,8 @@
 					:model-value="selectedMemberOrder"
 					:input-label="t('cospend', 'Members order')"
 					:options="Object.values(memberOrderOptions)"
-					:no-wrap="true"
 					:clearable="false"
 					@update:model-value="memberOrder = $event.value ?? 'name'; onMemberOrderChange()" />
-			</NcAppSettingsSection>
-			<NcAppSettingsSection
-				id="cumulative-balance"
-				:name="t('cospend', 'Cumulative balances')">
-				<template #icon>
-					<ReimburseIcon :size="20" />
-				</template>
-				<NcFormBox>
-					<NcFormBoxSwitch
-						v-model="showMyBalance"
-						@update:model-value="onCheckboxChange($event, 'showMyBalance')">
-						{{ t('cospend', 'Show cumulative balances') }}
-					</NcFormBoxSwitch>
-				</NcFormBox>
-				<div class="infos">
-					<label>{{ t('cospend', 'Cumulative balances view customisation') }}</label>
-				</div>
-				<div class="cumulative-settings-fields">
-					<NcSelect
-						:model-value="selectedDisplayOrder"
-						:input-label="t('cospend', 'First section')"
-						:options="Object.values(displayOrderOptions)"
-						:no-wrap="true"
-						:clearable="false"
-						@update:model-value="displayOrder = $event.value ?? 'summary'; onDisplayOrderChange()" />
-					<NcSelect
-						:model-value="selectedHideProjectsVisibility"
-						:input-label="t('cospend', 'Project details')"
-						:options="Object.values(hideProjectsVisibilityOptions)"
-						:no-wrap="true"
-						:clearable="false"
-						@update:model-value="hideProjectsVisibility = $event.value ?? 'hide'; onHideProjectsChange()" />
-					<div class="infos">
-						<label>{{ t('cospend', 'Sort options') }}</label>
-					</div>
-					<NcSelect
-						:model-value="selectedPersonSortBy"
-						:input-label="t('cospend', 'Sort balances by people by')"
-						:options="Object.values(personSortByOptions)"
-						:no-wrap="true"
-						:clearable="false"
-						@update:model-value="personSortBy = $event.value ?? 'balance'; onPersonSortByChange()" />
-					<NcSelect
-						:model-value="selectedPersonSortOrder"
-						:input-label="t('cospend', 'Sort order')"
-						:options="Object.values(balanceSortOrderOptions)"
-						:no-wrap="true"
-						:clearable="false"
-						@update:model-value="personSortOrder = $event.value ?? 'desc'; onPersonSortOrderChange()" />
-					<NcSelect
-						:model-value="selectedSummarySortBy"
-						:input-label="t('cospend', 'Sort summary by')"
-						:options="Object.values(summarySortByOptions)"
-						:no-wrap="true"
-						:clearable="false"
-						@update:model-value="summarySortBy = $event.value ?? 'amount'; onSummarySortByChange()" />
-					<NcSelect
-						:model-value="selectedSummarySortOrder"
-						:input-label="t('cospend', 'Sort order')"
-						:options="Object.values(balanceSortOrderOptions)"
-						:no-wrap="true"
-						:clearable="false"
-						@update:model-value="summarySortOrder = $event.value ?? 'desc'; onSummarySortOrderChange()" />
-				</div>
 			</NcAppSettingsSection>
 			<NcAppSettingsSection
 				id="misc"
@@ -177,6 +111,12 @@
 					step="1"
 					:label="t('cospend', 'Maximum decimal precision to show in balances')"
 					@update:model-value="onMaxPrecisionChange" />
+				<NcSelect
+					:model-value="selectedDateFormat"
+					:input-label="t('cospend', 'Date format')"
+					:options="Object.values(dateFormatOptions)"
+					:clearable="false"
+					@update:model-value="dateFormat = $event.value ?? 'locale'; onDateFormatChange()" />
 				<NcFormBox>
 					<NcFormBoxSwitch
 						v-model="hideOwnBalance"
@@ -187,6 +127,11 @@
 						v-model="useTime"
 						@update:model-value="onCheckboxChange($event, 'useTime')">
 						{{ t('cospend', 'Use time in dates') }}
+					</NcFormBoxSwitch>
+					<NcFormBoxSwitch
+						v-model="showMyBalance"
+						@update:model-value="onCheckboxChange($event, 'showMyBalance')">
+						{{ t('cospend', 'Show my cumulated balance') }}
 					</NcFormBoxSwitch>
 				</NcFormBox>
 			</NcAppSettingsSection>
@@ -229,6 +174,18 @@
 					</NcFormBox>
 				</div>
 			</NcAppSettingsSection>
+			<NcAppSettingsSection v-for="section in pluginSettingsSections"
+				:id="'plugin-' + section.plugin.id + '-' + section.ep.id"
+				:key="section.plugin.id + ':' + section.ep.id"
+				:name="section.ep.name">
+				<template #icon>
+					<PluginIcon :src="section.ep.icon" />
+				</template>
+				<PluginHost
+					:tag="section.ep.view"
+					:plugin-id="section.plugin.id"
+					:plugin-context="pluginContext" />
+			</NcAppSettingsSection>
 		</NcAppSettingsDialog>
 	</div>
 </template>
@@ -239,7 +196,6 @@ import FolderOutlineIcon from 'vue-material-design-icons/FolderOutline.vue'
 import InformationOutlineIcon from 'vue-material-design-icons/InformationOutline.vue'
 import SortIcon from 'vue-material-design-icons/Sort.vue'
 import CogIcon from 'vue-material-design-icons/Cog.vue'
-import ReimburseIcon from './icons/ReimburseIcon.vue'
 
 import NcLoadingIcon from '@nextcloud/vue/components/NcLoadingIcon'
 import NcAppSettingsDialog from '@nextcloud/vue/components/NcAppSettingsDialog'
@@ -256,12 +212,20 @@ import { subscribe, unsubscribe, emit } from '@nextcloud/event-bus'
 import { getFilePickerBuilder, FilePickerType, showSuccess } from '@nextcloud/dialogs'
 import { importCospendProject, importSWProject } from '../utils.js'
 
+import PluginHost from '../plugin/PluginHost.vue'
+import PluginIcon from '../plugin/PluginIcon.vue'
+
+import { getEntryPoints, snapshot } from '../plugin/registry.js'
+import { getCurrentUser } from '@nextcloud/auth'
+
 export default {
 	name: 'CospendSettingsDialog',
 
 	components: {
 		NcAppSettingsDialog,
 		NcAppSettingsSection,
+		PluginHost,
+		PluginIcon,
 		NcButton,
 		NcTextField,
 		NcLoadingIcon,
@@ -273,7 +237,6 @@ export default {
 		FileImportIcon,
 		FolderOutlineIcon,
 		InformationOutlineIcon,
-		ReimburseIcon,
 		SortIcon,
 		CogIcon,
 	},
@@ -288,16 +251,11 @@ export default {
 			pageIsPublic: OCA.Cospend.state.pageIsPublic,
 			sortOrder: OCA.Cospend.state.sortOrder || 'name',
 			memberOrder: OCA.Cospend.state.memberOrder || 'name',
+			dateFormat: OCA.Cospend.state.dateFormat || 'locale',
 			maxPrecision: OCA.Cospend.state.maxPrecision as number || 2,
 			hideOwnBalance: OCA.Cospend.state.hideOwnBalance as boolean ?? false,
 			useTime: OCA.Cospend.state.useTime as boolean ?? true,
 			showMyBalance: OCA.Cospend.state.showMyBalance as boolean ?? false,
-			displayOrder: OCA.Cospend.state.showSummaryFirst ? 'summary' : 'people',
-			hideProjectsVisibility: (OCA.Cospend.state.hideProjectsByDefault ?? true) ? 'hide' : 'show',
-			personSortBy: OCA.Cospend.state.personSortBy || 'balance',
-			personSortOrder: OCA.Cospend.state.personSortOrder || 'desc',
-			summarySortBy: OCA.Cospend.state.summarySortBy || 'amount',
-			summarySortOrder: OCA.Cospend.state.summarySortOrder || 'desc',
 			importingProject: false,
 			importingSWProject: false,
 			cospendVersion: OC.getCapabilities()?.cospend?.version || '??',
@@ -321,109 +279,75 @@ export default {
 					label: t('cospend', 'Balance'),
 				},
 			},
-			displayOrderOptions: {
-				summary: {
-					value: 'summary',
-					label: t('cospend', 'Balance summary'),
+			dateFormatOptions: {
+				locale: {
+					value: 'locale',
+					label: t('cospend', 'Follow my account locale'),
 				},
-				people: {
-					value: 'people',
-					label: t('cospend', 'Balances by people'),
+				'DD/MM/YYYY': {
+					value: 'DD/MM/YYYY',
+					label: 'DD/MM/YYYY',
 				},
-			},
-			hideProjectsVisibilityOptions: {
-				hide: {
-					value: 'hide',
-					label: t('cospend', 'Collapse by default'),
+				'DD.MM.YYYY': {
+					value: 'DD.MM.YYYY',
+					label: 'DD.MM.YYYY',
 				},
-				show: {
-					value: 'show',
-					label: t('cospend', 'Expand by default'),
+				'MM/DD/YYYY': {
+					value: 'MM/DD/YYYY',
+					label: 'MM/DD/YYYY',
 				},
-			},
-			personSortByOptions: {
-				balance: {
-					value: 'balance',
-					label: t('cospend', 'Balance amount'),
-				},
-				name: {
-					value: 'name',
-					label: t('cospend', 'Name'),
-				},
-				currency: {
-					value: 'currency',
-					label: t('cospend', 'Currency'),
-				},
-			},
-			summarySortByOptions: {
-				amount: {
-					value: 'amount',
-					label: t('cospend', 'Amount'),
-				},
-				currency: {
-					value: 'currency',
-					label: t('cospend', 'Currency'),
-				},
-			},
-			balanceSortOrderOptions: {
-				desc: {
-					value: 'desc',
-					label: t('cospend', 'Descending'),
-				},
-				asc: {
-					value: 'asc',
-					label: t('cospend', 'Ascending'),
+				'YYYY-MM-DD': {
+					value: 'YYYY-MM-DD',
+					label: 'YYYY-MM-DD',
 				},
 			},
 		}
 	},
 
 	computed: {
+		pluginSettingsSections() {
+			return getEntryPoints('settingsSection')
+		},
+		pluginContext() {
+			const pageIsPublic = !!OCA.Cospend.state.pageIsPublic
+			let user = null
+			if (!pageIsPublic) {
+				const u = getCurrentUser()
+				user = u ? { uid: u.uid, displayName: u.displayName } : null
+			}
+			return {
+				user,
+				pageIsPublic,
+				projects: snapshot(OCA.Cospend.state.projects),
+				members: snapshot(OCA.Cospend.state.members),
+				project: null,
+				accessLevel: null,
+				member: null,
+				bill: null,
+			}
+		},
 		selectedSortOrder(): object {
 			return this.sortOrderOptions[this.sortOrder as keyof typeof this.sortOrderOptions] ?? this.sortOrderOptions.name
 		},
 		selectedMemberOrder(): object {
 			return this.memberOrderOptions[this.memberOrder as keyof typeof this.memberOrderOptions] ?? this.memberOrderOptions.name
 		},
-		selectedDisplayOrder(): object {
-			return this.displayOrderOptions[this.displayOrder as keyof typeof this.displayOrderOptions] ?? this.displayOrderOptions.summary
-		},
-		selectedHideProjectsVisibility(): object {
-			return this.hideProjectsVisibilityOptions[this.hideProjectsVisibility as keyof typeof this.hideProjectsVisibilityOptions] ?? this.hideProjectsVisibilityOptions.hide
-		},
-		selectedPersonSortBy(): object {
-			return this.personSortByOptions[this.personSortBy as keyof typeof this.personSortByOptions] ?? this.personSortByOptions.balance
-		},
-		selectedPersonSortOrder(): object {
-			return this.balanceSortOrderOptions[this.personSortOrder as keyof typeof this.balanceSortOrderOptions] ?? this.balanceSortOrderOptions.desc
-		},
-		selectedSummarySortBy(): object {
-			return this.summarySortByOptions[this.summarySortBy as keyof typeof this.summarySortByOptions] ?? this.summarySortByOptions.amount
-		},
-		selectedSummarySortOrder(): object {
-			return this.balanceSortOrderOptions[this.summarySortOrder as keyof typeof this.balanceSortOrderOptions] ?? this.balanceSortOrderOptions.desc
+		selectedDateFormat(): object {
+			return this.dateFormatOptions[this.dateFormat as keyof typeof this.dateFormatOptions] ?? this.dateFormatOptions.locale
 		},
 	},
 
 	mounted() {
-		subscribe('show-settings', this.handleShowSettings)
+		subscribe('cospend:show-settings', this.handleShowSettings)
 	},
 
 	beforeUnmount() {
-		unsubscribe('show-settings', this.handleShowSettings)
+		unsubscribe('cospend:show-settings', this.handleShowSettings)
 	},
 
 	methods: {
 		handleShowSettings(): void {
 			this.showSettings = true
-			this.showMyBalance = this.cospend.showMyBalance as boolean ?? false
-			this.hideOwnBalance = this.cospend.hideOwnBalance as boolean ?? false
-			this.displayOrder = this.cospend.showSummaryFirst ? 'summary' : 'people'
-			this.hideProjectsVisibility = (this.cospend.hideProjectsByDefault ?? true) ? 'hide' : 'show'
-			this.personSortBy = this.cospend.personSortBy || 'balance'
-			this.personSortOrder = this.cospend.personSortOrder || 'desc'
-			this.summarySortBy = this.cospend.summarySortBy || 'amount'
-			this.summarySortOrder = this.cospend.summarySortOrder || 'desc'
 		},
 
 		onOutputDirClick(): void {
@@ -444,7 +368,7 @@ export default {
 						}
 						path = path.replace(/^\/+/, '/')
 						this.outputDir = path
-						emit('save-option', { key: 'outputDirectory', value: path })
+						emit('cospend:save-option', { key: 'outputDirectory', value: path })
 					},
 				})
 				.build()
@@ -457,74 +381,40 @@ export default {
 				}
 				path = path.replace(/^\/+/, '/')
 				this.outputDir = path
-				emit('save-option', { key: 'outputDirectory', value: path })
+				emit('cospend:save-option', { key: 'outputDirectory', value: path })
 			})
 			*/
 		},
 		resetOutputDir(): void {
 			this.outputDir = '/'
-			emit('save-option', { key: 'outputDirectory', value: '/' })
+			emit('cospend:save-option', { key: 'outputDirectory', value: '/' })
 		},
 		onSortOrderChange(): void {
-			emit('save-option', { key: 'sortOrder', value: this.sortOrder })
+			emit('cospend:save-option', { key: 'sortOrder', value: this.sortOrder })
 			this.cospend.sortOrder = this.sortOrder
 		},
 		onMemberOrderChange(): void {
-			emit('save-option', { key: 'memberOrder', value: this.memberOrder })
+			emit('cospend:save-option', { key: 'memberOrder', value: this.memberOrder })
 			this.cospend.memberOrder = this.memberOrder
 		},
 		onMaxPrecisionChange(): void {
-			emit('save-option', { key: 'maxPrecision', value: this.maxPrecision })
+			emit('cospend:save-option', { key: 'maxPrecision', value: this.maxPrecision })
 			this.cospend.maxPrecision = this.maxPrecision
 			this.$emit('update-max-precision')
 		},
 		onCheckboxChange(checked: boolean, key: string): void {
-			emit('save-option', { key, value: checked ? '1' : '0' })
+			emit('cospend:save-option', { key, value: checked ? '1' : '0' })
 			this.cospend[key] = checked
 		},
-		onDisplayOrderChange(): void {
-			const showSummaryFirst = this.displayOrder === 'summary'
-			emit('save-option', { key: 'showSummaryFirst', value: showSummaryFirst ? '1' : '0' })
-			this.cospend.showSummaryFirst = showSummaryFirst
-		},
-		onHideProjectsChange(): void {
-			const hideProjectsByDefault = this.hideProjectsVisibility === 'hide'
-			emit('save-option', { key: 'hideProjectsByDefault', value: hideProjectsByDefault ? '1' : '0' })
-			this.cospend.hideProjectsByDefault = hideProjectsByDefault
-		},
-		onPersonSortByChange(): void {
-			if (this.personSortBy === 'balance') {
-				this.personSortOrder = 'desc'
-			} else {
-				this.personSortOrder = 'asc'
-			}
-			this.onPersonSortOrderChange()
-		},
-		onPersonSortOrderChange(): void {
-			emit('save-option', { key: 'personSortBy', value: this.personSortBy })
-			emit('save-option', { key: 'personSortOrder', value: this.personSortOrder })
-			this.cospend.personSortBy = this.personSortBy
-			this.cospend.personSortOrder = this.personSortOrder
-		},
-		onSummarySortByChange(): void {
-			if (this.summarySortBy === 'amount') {
-				this.summarySortOrder = 'desc'
-			} else {
-				this.summarySortOrder = 'asc'
-			}
-			this.onSummarySortOrderChange()
-		},
-		onSummarySortOrderChange(): void {
-			emit('save-option', { key: 'summarySortBy', value: this.summarySortBy })
-			emit('save-option', { key: 'summarySortOrder', value: this.summarySortOrder })
-			this.cospend.summarySortBy = this.summarySortBy
-			this.cospend.summarySortOrder = this.summarySortOrder
+		onDateFormatChange(): void {
+			emit('cospend:save-option', { key: 'dateFormat', value: this.dateFormat })
+			this.cospend.dateFormat = this.dateFormat
 		},
 		onImportClick(): void {
 			importCospendProject(() => {
 				this.importingProject = true
 			}, (data: any) => {
-				emit('project-imported', data)
+				emit('cospend:project-imported', data)
 				showSuccess(t('cospend', 'Project imported'))
 			}, () => {
 				this.importingProject = false
@@ -534,7 +424,7 @@ export default {
 			importSWProject(() => {
 				this.importingSWProject = true
 			}, (data: any) => {
-				emit('project-imported', data)
+				emit('cospend:project-imported', data)
 				showSuccess(t('cospend', 'Project imported'))
 			}, () => {
 				this.importingSWProject = false
@@ -593,12 +483,6 @@ a.external {
 		gap: 2px;
 	}
 	.about {
-		display: flex;
-		flex-direction: column;
-		gap: 8px;
-	}
-
-	.cumulative-settings-fields {
 		display: flex;
 		flex-direction: column;
 		gap: 8px;
